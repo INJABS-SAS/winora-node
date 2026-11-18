@@ -203,10 +203,10 @@ describe('webhooks.constructEvent', () => {
     );
   });
 
-  it('acepta un evento de cada uno de los 16 tipos del API', () => {
+  it('acepta un evento de cada uno de los 21 tipos del API', () => {
     const spec = JSON.parse(readFileSync(SPEC, 'utf8'));
     const types = Object.keys(spec.webhooks);
-    assert.equal(types.length, 16);
+    assert.equal(types.length, 21);
     for (const type of types) {
       const body = event(type, { x: 1 });
       assert.equal(

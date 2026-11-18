@@ -28,6 +28,14 @@ const { transaction, checkoutUrl } = await winora.charges.create(
   { idempotencyKey: 'pedido-1001' },
 );
 
+// Solo PSE en el checkout de este cobro (aunque tu comercio tenga tarjeta activa).
+await winora.charges.create({
+  amount: 50000,
+  reference: 'Pedido 1002',
+  customerEmail: 'ana@correo.com',
+  allowedMethods: ['pse'],
+});
+
 // Una página, o todas con for await.
 const page = await winora.charges.list({ status: 'APPROVED' });
 for await (const tx of winora.charges.list({ status: 'APPROVED' })) {
@@ -47,6 +55,9 @@ try {
 Avisos:
 
 - `charges.refunds.create(id)` sin `amount` reembolsa **todo** el saldo que queda.
+- Una tarjeta guardada (`paymentTokenId`) solo sirve en el modo en que se
+  guardó: con la llave del otro modo, el API responde 409 `token/mode-mismatch`.
+- Límite: 60 peticiones cada 10 segundos por llave. Un 429 trae `Retry-After`.
 - La paginación es por número de página: si el conjunto cambia mientras lo
   recorres (cobros que pasan de PENDING a APPROVED), se pueden saltar o repetir
   elementos. Para conciliar, filtra por fechas cerradas.
@@ -87,6 +98,18 @@ app.post('/winora/webhooks', express.raw({ type: 'application/json' }), async (r
       if (tx.mode === 'live') await entregarPedido(tx);
       break;
     }
+    case 'payment.expired':
+    case 'payment.abandoned':
+      // No son finales: si el pago se confirma tarde, llega payment.approved.
+      await marcarSinPagar(event.data.transaction.id);
+      break;
+    case 'subscription.cancellation_scheduled':
+      // No habrá más cobros; el día del fin del periodo llega subscription.canceled.
+      await marcarNoRenueva(event.data.subscription.id);
+      break;
+    case 'subscription.cancellation_undone':
+      await marcarRenueva(event.data.subscription.id);
+      break;
     default:
       break; // tipos que no usas, o que Winora agregue después
   }
@@ -100,6 +123,17 @@ probar tu endpoint sin Winora: `webhooks.generateTestHeader(cuerpo, secreto)`.
 
 - **Repetidos:** descarta por `event.id`. Un reintento llega con firma nueva,
   así que la ventana de 5 minutos no lo frena.
+- **Estados que no son finales:** `payment.expired`, `payment.abandoned`,
+  `payment.declined` y `payment.error` pueden terminar en `payment.approved`
+  si el pago se confirma tarde. Guarda siempre el último estado; no canceles
+  un pedido para siempre por uno de ellos.
+- **Cancelación programada:** `subscription.cancellation_scheduled` y
+  `subscription.cancellation_undone` pueden alternarse (programar, deshacer,
+  programar). Aplica el estado de `event.data.subscription` que llega, no
+  solo el tipo.
+- **Pausar y reanudar** una suscripción (desde tu sistema, el panel o el
+  portal del cliente) no emiten webhook: consulta con
+  `subscriptions.retrieve` si lo necesitas.
 - **Pruebas:** revisa `mode` antes de entregar algo real.
 - **Tipos nuevos:** deja un `default` que no falle. Si tu endpoint responde
   500 a un tipo que no conoce, Winora lo seguirá reintentando.

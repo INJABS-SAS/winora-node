@@ -31,6 +31,15 @@ export type _Body = Assert<
     : false
 >;
 
+// Medios por cobro: opcional en el cuerpo y en la transacción (null = sin filtro,
+// también al crear: se puede reenviar lo que devolvió la transacción).
+export type _Methods = Assert<
+  ChargeBody['allowedMethods'] extends ('card' | 'pse')[] | null | undefined ? true : false
+> &
+  Assert<null extends ChargeBody['allowedMethods'] ? true : false> &
+  Assert<Has<Transaction, 'allowedMethods'>> &
+  Assert<null extends Transaction['allowedMethods'] ? true : false>;
+
 // Listar cobros acepta el filtro de estado.
 export type _Query = Assert<Has<QueryOf<'getCharges'>, 'status'>>;
 
@@ -44,6 +53,13 @@ export async function _recursos(w: Winora) {
   w.charges.list({ estado: 'APPROVED' });
   // @ts-expect-error — un estado que el API no tiene.
   w.charges.list({ status: 'PAGADO' });
+  await w.charges.create({
+    amount: 50000,
+    reference: 'Pedido 1002',
+    customerEmail: 'a@ejemplo.test',
+    // @ts-expect-error — un medio que el checkout no ofrece.
+    allowedMethods: ['nequi'],
+  });
   // @ts-expect-error — cambiar de plan exige newPlanId.
   await w.subscriptions.changePlan('sub-1', {});
 
@@ -61,13 +77,15 @@ export async function _recursos(w: Winora) {
 // ── Webhooks: eventos tipados por `type` ──
 import type { WinoraEvent, WinoraEventOf } from './webhooks.js';
 
-// Los 16 eventos del API están en la unión.
+// Los 21 eventos del API están en la unión.
 type AllTypes =
   | 'payment.approved'
   | 'payment.declined'
   | 'payment.voided'
   | 'payment.error'
   | 'payment.refunded'
+  | 'payment.expired'
+  | 'payment.abandoned'
   | 'receivable.created'
   | 'receivable.partially_paid'
   | 'receivable.paid'
@@ -78,6 +96,9 @@ type AllTypes =
   | 'subscription.charged'
   | 'subscription.payment_failed'
   | 'subscription.payment_method_required'
+  | 'subscription.cancellation_scheduled'
+  | 'subscription.cancellation_undone'
+  | 'subscription.unauthorized_reported'
   | 'subscription.canceled';
 export type _AllEvents = Assert<
   [AllTypes] extends [WinoraEvent['type']]

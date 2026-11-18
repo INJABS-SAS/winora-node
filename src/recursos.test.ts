@@ -130,6 +130,28 @@ describe('casos límite de los recursos', () => {
     assert.equal(JSON.parse(calls[0]!.init.body).idempotencyKey, undefined);
   });
 
+  it('allowedMethods viaja en el cuerpo del cobro (p. ej. solo PSE)', async () => {
+    const { w, calls } = harness(() => ({}));
+    await w.charges.create({
+      amount: 50000,
+      reference: 'Pedido 1002',
+      customerEmail: 'a@ejemplo.test',
+      allowedMethods: ['pse'],
+    });
+    assert.deepEqual(JSON.parse(calls[0]!.init.body).allowedMethods, ['pse']);
+  });
+
+  it('allowedMethods: null viaja tal cual (sin filtro)', async () => {
+    const { w, calls } = harness(() => ({}));
+    await w.charges.create({
+      amount: 50000,
+      reference: 'Pedido 1003',
+      customerEmail: 'a@ejemplo.test',
+      allowedMethods: null,
+    });
+    assert.equal(JSON.parse(calls[0]!.init.body).allowedMethods, null);
+  });
+
   it('dos llaves distintas (cuerpo y opciones) se rechazan antes de enviar', async () => {
     const { w, calls } = harness(() => ({}));
     await assert.rejects(

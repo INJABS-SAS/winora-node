@@ -239,6 +239,7 @@
           "Cobros"
         ],
         "summary": "Crear un cobro (devuelve el link de pago alojado)",
+        "description": "Crea el cobro en PENDING y devuelve `checkoutUrl`. El checkout ofrece los medios que tu comercio tiene habilitados en el modo de la llave, cruzados con `allowedMethods` si lo mandas (si no queda ninguno: 400 `payment/no-allowed-methods`). Con `paymentTokenId`, la tarjeta tiene que ser de tu comercio (404 `token/not-found`) y del mismo modo que la llave (409 `token/mode-mismatch`). Si el antifraude lo bloquea responde 422 `risk_blocked`. Un cobro que pasa a EXPIRED, ABANDONED, DECLINED o ERROR todavía puede terminar en APPROVED si el pago se confirma tarde: aplica siempre el último estado.",
         "operationId": "postCharges",
         "parameters": [
           {
@@ -343,12 +344,32 @@
                   },
                   "paymentTokenId": {
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "description": "Cobrar a una tarjeta ya guardada en Winora. Tiene que ser de tu comercio (si no, 404 token/not-found) y del mismo modo que tu llave (si no, 409 token/mode-mismatch)."
                   },
                   "returnUrl": {
                     "type": "string",
                     "format": "uri",
                     "maxLength": 2048
+                  },
+                  "allowedMethods": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "card",
+                            "pse"
+                          ]
+                        },
+                        "minItems": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Medios que ve el comprador en el checkout de este cobro: \"card\" (tarjeta) y/o \"pse\". Se cruzan con los medios que tu comercio tiene activos en el modo de la llave; si ninguno queda activo, la creación responde 400 (payment/no-allowed-methods). saveCard y paymentTokenId necesitan \"card\" (si no, 400 payment/allowed-methods-need-card). Sin el campo, o con null, se ofrecen todos tus medios activos."
                   }
                 },
                 "required": [
@@ -1803,6 +1824,7 @@
           "Suscripciones"
         ],
         "summary": "Crear plan de suscripción",
+        "description": "`amountMinor` va en pesos enteros. `allowedMethods` se ignora: el plan siempre queda con `[\"card\"]`. `imageUrl` solo acepta una imagen subida desde el panel (400 `plan/image-not-allowed`, `plan/image-not-found`, `plan/image-type-not-allowed` o `plan/image-too-large`). `maxSubscribers` limita los cupos (null = ilimitado).",
         "operationId": "postSubscriptionPlans",
         "parameters": [
           {
@@ -1831,7 +1853,34 @@
                   },
                   "description": {
                     "type": "string",
-                    "maxLength": 500
+                    "maxLength": 2000,
+                    "description": "Hasta 2000 caracteres. La página /subscribe respeta los saltos de línea."
+                  },
+                  "imageUrl": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uri",
+                        "maxLength": 1000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Solo una imagen subida desde el panel de Winora (PNG, JPG o WebP, hasta 5 MB). Otra URL responde 400 plan/image-not-allowed; un archivo que ya no está, plan/image-not-found; otro tipo, plan/image-type-not-allowed; más pesado, plan/image-too-large."
+                  },
+                  "maxSubscribers": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 1000000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Cupos: máximo de suscriptores a la vez (activas, en mora y en pausa), de 1 a 1.000.000. null u omitido = ilimitado. Con el plan lleno, crear una suscripción o cambiarse a él responde 409 plan/full."
                   },
                   "amountMinor": {
                     "type": "integer",
@@ -1867,7 +1916,8 @@
                     },
                     "default": [
                       "card"
-                    ]
+                    ],
+                    "description": "Se acepta por compatibilidad y se ignora: el plan siempre queda con [\"card\"]."
                   }
                 },
                 "required": [
@@ -2078,6 +2128,7 @@
           "Suscripciones"
         ],
         "summary": "Crear una suscripción con una tarjeta ya guardada",
+        "description": "Crea la suscripción `active` (llega `subscription.created`); el primer periodo se cobra en la siguiente corrida del cobro automático (cada hora) y, si se aprueba, llega `subscription.charged`. Sin `paymentTokenId` no hay con qué cobrar: en esa corrida queda en mora (`past_due`) y, desde el segundo intento, llega `subscription.payment_method_required`. Errores propios: 404 `plan/not-found` y `token/not-found`; 409 `plan/inactive`, `plan/full` (sin cupos), `token/customer-mismatch` (la tarjeta es de otro correo), `token/mode-mismatch` (la tarjeta es del otro modo) y `token/reported-unauthorized`.",
         "operationId": "postSubscriptions",
         "parameters": [
           {
@@ -2130,7 +2181,7 @@
                   "paymentTokenId": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "Tarjeta ya guardada del cliente en Winora. Sin ella la suscripción no tiene con qué cobrarse: lo normal es que el cliente se suscriba en la página alojada /subscribe/<planId>."
+                    "description": "Tarjeta ya guardada del cliente en Winora, del mismo correo (si no, 409 token/customer-mismatch) y del mismo modo que tu llave (si no, 409 token/mode-mismatch). Sin ella la suscripción no tiene con qué cobrarse y queda en mora en la primera corrida: lo normal es que el cliente se suscriba en la página alojada /subscribe/<planId>."
                   }
                 },
                 "required": [
@@ -2260,6 +2311,7 @@
           "Suscripciones"
         ],
         "summary": "Cancelar suscripción",
+        "description": "Con `atPeriodEnd: true` (por defecto) programa la cancelación: no hay más cobros, llega `subscription.cancellation_scheduled` y, en la fecha del próximo cobro, `subscription.canceled`. Repetirla no repite eventos. Con `false` termina de una vez y llega `subscription.canceled`. Cancelar una ya cancelada la devuelve igual.",
         "operationId": "postSubscriptionsSubIdCancel",
         "parameters": [
           {
@@ -2357,6 +2409,7 @@
           "Suscripciones"
         ],
         "summary": "Cambiar plan (aplica al próximo período)",
+        "description": "Sin prorrateo: el periodo en curso queda como está y el plan nuevo se cobra desde el siguiente. Errores propios: 404 `plan/not-found`; 409 `plan/inactive`, `plan/full` (el plan nuevo no tiene cupos) y `subscription/canceled`.",
         "operationId": "postSubscriptionsSubIdChangePlan",
         "parameters": [
           {
@@ -2521,6 +2574,7 @@
           "Suscripciones"
         ],
         "summary": "Pausar suscripción",
+        "description": "Pausa una suscripción `active` (si ya estaba pausada, la devuelve igual). Una en mora (`past_due`) responde 409 con el código `subscription/past-due`: primero tiene que ponerse al día o cancelarse. Una cancelada responde 409 `subscription/already-canceled`; si cambió de estado mientras se procesaba, 409 `subscription/state-changed`. Pausar no emite webhook.",
         "operationId": "postSubscriptionsSubIdPause",
         "parameters": [
           {
@@ -2597,6 +2651,7 @@
           "Suscripciones"
         ],
         "summary": "Reanudar suscripción",
+        "description": "Solo una `paused` (si no, 409 `subscription/not-paused`). Si su periodo pagado sigue vigente, el próximo cobro queda al final de ese periodo; si no, se cobra en la siguiente corrida. Si venía en mora vuelve a `past_due` con sus reintentos. 409 `subscription/card-update-in-progress` si el cliente está pagando con otra tarjeta desde su portal, y `subscription/state-changed` si cambió de estado mientras se procesaba. Reanudar no emite webhook.",
         "operationId": "postSubscriptionsSubIdResume",
         "parameters": [
           {
@@ -2669,11 +2724,84 @@
     }
   },
   "webhooks": {
+    "payment.abandoned": {
+      "post": {
+        "summary": "Evento payment.abandoned",
+        "operationId": "webhookPaymentAbandoned",
+        "description": "El comprador abrió el pago y se fue sin intentar pagar. No es final: si aun así se aprueba, llega payment.approved. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "parameters": [
+          {
+            "name": "Winora-Signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix>,v1=<hex>`: v1 = HMAC-SHA256(secreto `whsec_…`, `<t>.<cuerpo crudo>`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Winora-Event",
+            "in": "header",
+            "required": true,
+            "description": "El tipo de evento, igual a `type` en el cuerpo.",
+            "schema": {
+              "const": "payment.abandoned"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "createdAt",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Id de la entrega."
+                  },
+                  "type": {
+                    "const": "payment.abandoned"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "transaction"
+                    ],
+                    "properties": {
+                      "transaction": {
+                        "$ref": "#/components/schemas/Transaction"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Recibido. Cualquier otro código se reintenta."
+          }
+        }
+      }
+    },
     "payment.approved": {
       "post": {
         "summary": "Evento payment.approved",
         "operationId": "webhookPaymentApproved",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "El cobro se aprobó. Puede llegar después de payment.expired, payment.abandoned, payment.declined o payment.error (un pago tardío o un reintento del comprador): aplica siempre el último estado. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -2746,7 +2874,7 @@
       "post": {
         "summary": "Evento payment.declined",
         "operationId": "webhookPaymentDeclined",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "El banco o la red rechazaron el cobro. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -2819,7 +2947,7 @@
       "post": {
         "summary": "Evento payment.error",
         "operationId": "webhookPaymentError",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "Falla al procesar el cobro. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -2888,11 +3016,84 @@
         }
       }
     },
+    "payment.expired": {
+      "post": {
+        "summary": "Evento payment.expired",
+        "operationId": "webhookPaymentExpired",
+        "description": "El cobro se cerró sin pago después de un intento que nunca se completó. No es final: si el banco aprueba después, llega payment.approved. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "parameters": [
+          {
+            "name": "Winora-Signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix>,v1=<hex>`: v1 = HMAC-SHA256(secreto `whsec_…`, `<t>.<cuerpo crudo>`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Winora-Event",
+            "in": "header",
+            "required": true,
+            "description": "El tipo de evento, igual a `type` en el cuerpo.",
+            "schema": {
+              "const": "payment.expired"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "createdAt",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Id de la entrega."
+                  },
+                  "type": {
+                    "const": "payment.expired"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "transaction"
+                    ],
+                    "properties": {
+                      "transaction": {
+                        "$ref": "#/components/schemas/Transaction"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Recibido. Cualquier otro código se reintenta."
+          }
+        }
+      }
+    },
     "payment.refunded": {
       "post": {
         "summary": "Evento payment.refunded",
         "operationId": "webhookPaymentRefunded",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "Se aprobó un reembolso, total o parcial: cada reembolso trae su evento (mira refundedAmount). Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -2965,7 +3166,7 @@
       "post": {
         "summary": "Evento payment.voided",
         "operationId": "webhookPaymentVoided",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "El cobro se anuló. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3038,7 +3239,7 @@
       "post": {
         "summary": "Evento receivable.created",
         "operationId": "webhookReceivableCreated",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "Se creó una deuda (panel, archivo, carga masiva, recurrente, formulario o API). Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3117,7 +3318,7 @@
       "post": {
         "summary": "Evento receivable.overdue",
         "operationId": "webhookReceivableOverdue",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "La deuda venció sin pagarse (una vez, a las 00:30 de Bogotá). Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3196,7 +3397,7 @@
       "post": {
         "summary": "Evento receivable.paid",
         "operationId": "webhookReceivablePaid",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "La deuda quedó pagada. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3275,7 +3476,7 @@
       "post": {
         "summary": "Evento receivable.partially_paid",
         "operationId": "webhookReceivablePartiallyPaid",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "Entró un abono a la deuda (en línea o registrado por fuera). Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3354,7 +3555,7 @@
       "post": {
         "summary": "Evento receivable.reopened",
         "operationId": "webhookReceivableReopened",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "El saldo volvió a subir (un reembolso, o se quitó un pago registrado). Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3433,7 +3634,7 @@
       "post": {
         "summary": "Evento receivable.voided",
         "operationId": "webhookReceivableVoided",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "La deuda se anuló. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3512,7 +3713,7 @@
       "post": {
         "summary": "Evento subscription.canceled",
         "operationId": "webhookSubscriptionCanceled",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "La suscripción terminó: por ejemplo, cancelada de una vez, al llegar la fecha de una cancelación programada o tras 30 días en mora. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3587,11 +3788,169 @@
         }
       }
     },
+    "subscription.cancellation_scheduled": {
+      "post": {
+        "summary": "Evento subscription.cancellation_scheduled",
+        "operationId": "webhookSubscriptionCancellationScheduled",
+        "description": "Se programó la cancelación al final del periodo: no habrá más cobros y ese día llega subscription.canceled, salvo que antes llegue subscription.cancellation_undone. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "parameters": [
+          {
+            "name": "Winora-Signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix>,v1=<hex>`: v1 = HMAC-SHA256(secreto `whsec_…`, `<t>.<cuerpo crudo>`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Winora-Event",
+            "in": "header",
+            "required": true,
+            "description": "El tipo de evento, igual a `type` en el cuerpo.",
+            "schema": {
+              "const": "subscription.cancellation_scheduled"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "createdAt",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Id de la entrega."
+                  },
+                  "type": {
+                    "const": "subscription.cancellation_scheduled"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "subscription"
+                    ],
+                    "properties": {
+                      "subscription": {
+                        "$ref": "#/components/schemas/Subscription"
+                      },
+                      "invoice": {
+                        "$ref": "#/components/schemas/SubscriptionInvoice"
+                      },
+                      "plan": {
+                        "$ref": "#/components/schemas/SubscriptionPlan"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Recibido. Cualquier otro código se reintenta."
+          }
+        }
+      }
+    },
+    "subscription.cancellation_undone": {
+      "post": {
+        "summary": "Evento subscription.cancellation_undone",
+        "operationId": "webhookSubscriptionCancellationUndone",
+        "description": "Se deshizo la cancelación programada: la suscripción sigue y se cobrará en su próxima fecha. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "parameters": [
+          {
+            "name": "Winora-Signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix>,v1=<hex>`: v1 = HMAC-SHA256(secreto `whsec_…`, `<t>.<cuerpo crudo>`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Winora-Event",
+            "in": "header",
+            "required": true,
+            "description": "El tipo de evento, igual a `type` en el cuerpo.",
+            "schema": {
+              "const": "subscription.cancellation_undone"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "createdAt",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Id de la entrega."
+                  },
+                  "type": {
+                    "const": "subscription.cancellation_undone"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "subscription"
+                    ],
+                    "properties": {
+                      "subscription": {
+                        "$ref": "#/components/schemas/Subscription"
+                      },
+                      "invoice": {
+                        "$ref": "#/components/schemas/SubscriptionInvoice"
+                      },
+                      "plan": {
+                        "$ref": "#/components/schemas/SubscriptionPlan"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Recibido. Cualquier otro código se reintenta."
+          }
+        }
+      }
+    },
     "subscription.charged": {
       "post": {
         "summary": "Evento subscription.charged",
         "operationId": "webhookSubscriptionCharged",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "Se cobró un periodo (por adelantado), o el cliente pagó con otra tarjeta desde su portal. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3670,7 +4029,7 @@
       "post": {
         "summary": "Evento subscription.created",
         "operationId": "webhookSubscriptionCreated",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "Se creó una suscripción. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3749,7 +4108,7 @@
       "post": {
         "summary": "Evento subscription.payment_failed",
         "operationId": "webhookSubscriptionPaymentFailed",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "Falló el cobro de un periodo: la suscripción queda en mora (past_due) y se reintenta. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3828,7 +4187,7 @@
       "post": {
         "summary": "Evento subscription.payment_method_required",
         "operationId": "webhookSubscriptionPaymentMethodRequired",
-        "description": "Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "description": "El cobro ya falló varias veces: hay que pedirle al cliente otro medio de pago. Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
         "parameters": [
           {
             "name": "Winora-Signature",
@@ -3869,6 +4228,85 @@
                   },
                   "type": {
                     "const": "subscription.payment_method_required"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "subscription"
+                    ],
+                    "properties": {
+                      "subscription": {
+                        "$ref": "#/components/schemas/Subscription"
+                      },
+                      "invoice": {
+                        "$ref": "#/components/schemas/SubscriptionInvoice"
+                      },
+                      "plan": {
+                        "$ref": "#/components/schemas/SubscriptionPlan"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Recibido. Cualquier otro código se reintenta."
+          }
+        }
+      }
+    },
+    "subscription.unauthorized_reported": {
+      "post": {
+        "summary": "Evento subscription.unauthorized_reported",
+        "operationId": "webhookSubscriptionUnauthorizedReported",
+        "description": "El cliente reportó desde su portal que no reconoce la suscripción: queda cancelada (si seguía activa, llega también subscription.canceled). Winora hace POST a cada endpoint configurado en el panel. Verifica la cabecera `Winora-Signature` con el cuerpo crudo y responde 2xx a todo evento, aunque no lo uses: cualquier otra respuesta se reintenta.",
+        "parameters": [
+          {
+            "name": "Winora-Signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix>,v1=<hex>`: v1 = HMAC-SHA256(secreto `whsec_…`, `<t>.<cuerpo crudo>`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Winora-Event",
+            "in": "header",
+            "required": true,
+            "description": "El tipo de evento, igual a `type` en el cuerpo.",
+            "schema": {
+              "const": "subscription.unauthorized_reported"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "createdAt",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Id de la entrega."
+                  },
+                  "type": {
+                    "const": "subscription.unauthorized_reported"
                   },
                   "createdAt": {
                     "type": "string",
@@ -4018,7 +4456,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro)."
               },
               "customerFirstName": {
                 "type": [
@@ -4053,25 +4492,29 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro)."
               },
               "customerPhone": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro)."
               },
               "customerCity": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro). En las ventas de la tienda es la dirección de envío y no se toca."
               },
               "customerAddress": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro). En las ventas de la tienda es la dirección de envío y no se toca."
               },
               "authNumber": {
                 "type": [
@@ -4107,7 +4550,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Estado detallado que reporta el procesador (p. ej. AUTHORISED). Solo informativo: decide por status. Puede venir null."
               },
               "acquirerResponseCode": {
                 "type": [
@@ -4165,6 +4609,24 @@
                   "string",
                   "null"
                 ]
+              },
+              "allowedMethods": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "card",
+                        "pse"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Medios permitidos al crear el cobro. null = sin filtro."
               },
               "mode": {
                 "type": "string",
@@ -4228,6 +4690,7 @@
               "refundedAmount",
               "winoraFee",
               "returnUrl",
+              "allowedMethods",
               "mode",
               "source",
               "createdAt",
@@ -4347,7 +4810,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro)."
           },
           "customerFirstName": {
             "type": [
@@ -4382,25 +4846,29 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro)."
           },
           "customerPhone": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro)."
           },
           "customerCity": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro). En las ventas de la tienda es la dirección de envío y no se toca."
           },
           "customerAddress": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "En un pago PSE aprobado, si venía vacío, Winora lo llena con el dato de quien pagó (nunca pisa lo que mandaste al crear el cobro). En las ventas de la tienda es la dirección de envío y no se toca."
           },
           "authNumber": {
             "type": [
@@ -4436,7 +4904,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Estado detallado que reporta el procesador (p. ej. AUTHORISED). Solo informativo: decide por status. Puede venir null."
           },
           "acquirerResponseCode": {
             "type": [
@@ -4494,6 +4963,24 @@
               "string",
               "null"
             ]
+          },
+          "allowedMethods": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "card",
+                    "pse"
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Medios permitidos al crear el cobro. null = sin filtro."
           },
           "mode": {
             "type": "string",
@@ -4557,6 +5044,7 @@
           "refundedAmount",
           "winoraFee",
           "returnUrl",
+          "allowedMethods",
           "mode",
           "source",
           "createdAt",
@@ -5194,7 +5682,27 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Medios del plan. Siempre [\"card\"]: una suscripción solo se cobra con tarjeta."
+          },
+          "imageUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Imagen que sale en la página /subscribe del plan. null = sin imagen."
+          },
+          "maxSubscribers": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Máximo de suscriptores a la vez. null = ilimitado."
           },
           "createdAt": {
             "type": "string"
@@ -5214,6 +5722,8 @@
           "intervalCount",
           "active",
           "allowedMethods",
+          "imageUrl",
+          "maxSubscribers",
           "createdAt",
           "updatedAt"
         ]
@@ -5285,7 +5795,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Tarjeta guardada con la que se cobra cada periodo. Cambia si el cliente paga con otra tarjeta desde su portal."
           },
           "mode": {
             "type": "string",
@@ -5295,16 +5806,20 @@
             ]
           },
           "currentPeriodStart": {
-            "type": "string"
+            "type": "string",
+            "description": "Inicio del periodo vigente. Cada periodo se cobra por adelantado, al empezar."
           },
           "currentPeriodEnd": {
-            "type": "string"
+            "type": "string",
+            "description": "Fin del periodo vigente."
           },
           "nextBillingDate": {
-            "type": "string"
+            "type": "string",
+            "description": "Próximo intento de cobro. Tras un cobro aprobado queda en el fin del periodo pagado; en mora, es el próximo reintento. Una suscripción creada por API sin cobro todavía lo tiene en su fecha de alta: se cobra en la siguiente corrida (cada hora)."
           },
           "cancelAtPeriodEnd": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Cancelación programada: no habrá más cobros y en nextBillingDate llega subscription.canceled."
           },
           "canceledAt": {
             "type": [
@@ -5554,7 +6069,7 @@
         }
       },
       "E429": {
-        "description": "Demasiadas peticiones: espera y reintenta.",
+        "description": "Demasiadas peticiones (más de 60 cada 10 segundos con la misma llave, o muchos intentos con llaves inválidas desde tu IP): espera los segundos que dice Retry-After y reintenta.",
         "headers": {
           "Retry-After": {
             "description": "Segundos a esperar antes de repetir la petición.",

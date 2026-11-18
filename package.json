@@ -1,6 +1,6 @@
 {
   "name": "@winorapay/node",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "SDK oficial de Winora para Node.js: cobros, reembolsos, cartera, suscripciones y webhooks.",
   "license": "MIT",
   "type": "module",
