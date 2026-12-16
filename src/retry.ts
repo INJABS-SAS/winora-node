@@ -19,7 +19,8 @@
  *    `failed` con ok: true, cartera → request/indeterminate). Hay que
  *    consultar y, si no quedó hecho, usar una llave nueva: lo decide el
  *    integrador.
- *  - Cualquier otro 4xx: nunca.
+ *  - Cualquier otro 4xx: nunca. Incluye el 409 `payment/in-review`: el cobro
+ *    de esa llave está en revisión y no hay que cobrar de nuevo.
  */
 
 export type Outcome =

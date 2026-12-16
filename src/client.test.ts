@@ -212,6 +212,25 @@ describe('reintentos', () => {
     assert.equal(calls.length, 1);
   });
 
+  it('409 payment/in-review: no repite y no es reintentable', async () => {
+    const { winora, calls } = client([
+      fail(409, 'payment/in-review', 'Tu pago está en revisión. No hace falta pagar de nuevo.'),
+    ]);
+    const body = { amount: 50000, reference: 'Pedido 1001', customerEmail: 'a@ejemplo.test' };
+    await assert.rejects(
+      winora.charges.create(body, { idempotencyKey: 'pedido-1001' }),
+      (e: any) => {
+        assert.ok(e instanceof WinoraError);
+        assert.equal(e.status, 409);
+        assert.equal(e.code, 'payment/in-review');
+        assert.equal(e.retryable, false);
+        assert.equal(e.idempotencyKey, 'pedido-1001');
+        return true;
+      },
+    );
+    assert.equal(calls.length, 1);
+  });
+
   it('una respuesta que no es JSON se vuelve un error con el HTTP', async () => {
     const { winora } = client([new Response('<html>Bad Gateway</html>', { status: 502 })], {
       maxNetworkRetries: 0,

@@ -66,6 +66,82 @@ Recursos: `charges` (y `charges.refunds`), `receivables`, `debtors`,
 `subscriptionPlans` y `subscriptions`. Para una ruta que aún no esté
 envuelta, `winora.request(método, ruta, opciones)`.
 
+## Cobro en revisión
+
+A veces un pago queda en revisión de seguridad. Mientras tanto **no es final**,
+aunque `status` diga `DECLINED`, y puede durar días. No lo cobres de nuevo ni
+crees otro cobro con otra llave: si los dos se confirman, el comprador paga doble.
+
+`isInReview(tx)` te lo dice. Antes de cobrar un pedido, revisa **todos** sus
+cobros anteriores, no solo el último: uno viejo puede pasar a revisión después.
+
+```ts
+import { isInReview, WinoraError } from '@winorapay/node';
+
+const EN_REVISION = 'Tu pago está en revisión. No hace falta pagar de nuevo.';
+const PAGO_ABIERTO = 'Ya hay un pago abierto de este pedido. Termínalo o espera unos 45 minutos.';
+
+async function pagar(pedido) {
+  // Única y siempre la misma: por ella se encuentran los cobros del pedido.
+  const referencia = `Pedido ${pedido.id}`;
+
+  // ¿Algo impide cobrar? Mira todos los cobros del pedido menos `actual`.
+  const impedimento = async (actual) => {
+    let abierto = false;
+    for await (const tx of winora.charges.list({ q: referencia })) {
+      if (tx.reference !== referencia || tx.id === actual) continue; // q también trae parecidos
+      if (tx.status === 'APPROVED') return 'Este pedido ya está pagado.';
+      if (isInReview(tx)) return EN_REVISION;
+      if (tx.status === 'PENDING') abierto = true;
+    }
+    return abierto && actual ? PAGO_ABIERTO : null;
+  };
+  const mensaje = await impedimento();
+  if (mensaje) return { mensaje };
+
+  // Una llave por intento, siempre desde la primera: si el cobro sigue pendiente
+  // vuelve el mismo; si ya terminó, se pasa al siguiente.
+  for (let intento = 0; ; intento++) {
+    try {
+      const { transaction, checkoutUrl } = await winora.charges.create(
+        { amount: pedido.total, reference: referencia, customerEmail: pedido.correo },
+        { idempotencyKey: `pedido-${winora.mode}-${pedido.id}-${intento}` },
+      );
+      // Otro cobro pudo aprobarse mientras tanto: se mira antes de dar el enlace.
+      const mensaje = await impedimento(transaction.id);
+      return mensaje ? { mensaje } : { checkoutUrl };
+    } catch (e) {
+      if (!(e instanceof WinoraError)) throw e;
+      if (e.code === 'payment/in-review') return { mensaje: EN_REVISION };
+      if (e.code === 'payment/idempotency-mismatch') return { mensaje: PAGO_ABIERTO };
+      if (e.code !== 'payment/already-processed') throw e;
+    }
+  }
+}
+```
+
+- `PAGO_ABIERTO` sale si el total o el correo cambiaron, o si hay otro cobro
+  del pedido sin terminar. Un cobro sin pagar se cierra solo, normalmente en 30 a
+  45 minutos. No le cambies la llave antes: quedarían dos cobros abiertos.
+- La `reference` de un pedido no puede cambiar: si cambia, no se encuentran sus
+  cobros anteriores y se podría cobrar dos veces. Va sin espacios al borde, porque
+  Winora los quita.
+- Tras un rechazo, el ejemplo crea otro cobro. Si el comprador dejó abierta la
+  página anterior, todavía puede reintentar ahí y pagar ambos: reembolsa uno.
+- Si ya manejas tus propias llaves, antes de usar una nueva repite
+  `charges.create` con las anteriores del pedido. El 409 `payment/in-review`
+  avisa aunque `isInReview` no lo vea, porque `isInReview` mira solo el último
+  intento de pago del cobro. Con ese 409, nunca cambies de llave.
+- Al entrar en revisión **no llega ningún webhook**: consulta el cobro. Antes
+  pudo llegar `payment.declined`.
+- Al resolverse llega `payment.approved` o `payment.declined`. Si ya estaba
+  `DECLINED` y se anula, no llega nada: vuelve a consultarlo.
+- Si ya habías creado otro cobro y los dos se aprueban, reembolsa uno: guarda el
+  id de todos los cobros del pedido para reconocerlo en `payment.approved`.
+- En cartera, `receivable.paymentInReview` avisa que la deuda tiene un pago en
+  revisión. Anularla, cambiar su monto o registrarle un pago manual responde 409
+  `collections/payment-in-review`.
+
 ## Webhooks
 
 ```ts
@@ -95,6 +171,7 @@ app.post('/winora/webhooks', express.raw({ type: 'application/json' }), async (r
     case 'payment.approved': {
       const tx = event.data.transaction; // tipado
       // Los cobros con llave wk_test_ también avisan a tus endpoints.
+      // Entrega una sola vez por pedido: si ya lo pagó otro cobro, reembolsa este.
       if (tx.mode === 'live') await entregarPedido(tx);
       break;
     }
@@ -126,7 +203,8 @@ probar tu endpoint sin Winora: `webhooks.generateTestHeader(cuerpo, secreto)`.
 - **Estados que no son finales:** `payment.expired`, `payment.abandoned`,
   `payment.declined` y `payment.error` pueden terminar en `payment.approved`
   si el pago se confirma tarde. Guarda siempre el último estado; no canceles
-  un pedido para siempre por uno de ellos.
+  un pedido para siempre por uno de ellos, y antes de cobrar de nuevo mira si
+  el cobro está [en revisión](#cobro-en-revisión).
 - **Cancelación programada:** `subscription.cancellation_scheduled` y
   `subscription.cancellation_undone` pueden alternarse (programar, deshacer,
   programar). Aplica el estado de `event.data.subscription` que llega, no
@@ -210,12 +288,14 @@ Si el error te llega a ti, **decide por `retryable`, no por `status`**:
   la duplicaría.
 - **`retryable: false` con un 5xx de Winora en una escritura:** el intento
   falló y la misma llave devolverá ese fallo. Consulta el estado (por ejemplo
-  `charges.retrieve`) y, solo si no quedó hecho, repite con una llave nueva.
+  `charges.retrieve`) y, solo si no quedó hecho ni está en revisión, repite con
+  una llave nueva.
 - **429 (`retryable: true`):** repite, pero **más tarde**, no en bucle. El SDK
   ya esperó lo que podía (hasta 10 s). `api/too-many-failed-attempts` es un
   bloqueo temporal por muchos intentos fallidos y dura varios minutos.
 - **`retryable: false` con un 4xx:** corrige la petición; repetirla igual no
-  sirve.
+  sirve. Con 409 `payment/in-review` no hay nada que corregir: el cobro está
+  [en revisión](#cobro-en-revisión), no crees otro.
 - **`retryable: false` sin `status` (`sdk/request-error`):** la petición no
   salió; corrígela.
 

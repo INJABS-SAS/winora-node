@@ -78,6 +78,7 @@ export type { ConstructEventOptions, WinoraEvent, WinoraEventOf } from './webhoo
 export type { Query, RequestOptions, WinoraOptions } from './client.js';
 export { WinoraConfigError, WinoraConnectionError, WinoraError } from './errors.js';
 export type { WinoraErrorInit } from './errors.js';
+export { IN_REVIEW_DETAILED_STATUSES, isInReview } from './review.js';
 export { VERSION } from './version.js';
 export type * from './types.js';
 export default Winora;

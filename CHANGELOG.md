@@ -8,6 +8,51 @@ incompatibles, y se marcan como **Incompatible**.
 
 Nada todavía.
 
+## 0.2.0 — 2026-12-16
+
+### Cobro en revisión
+
+- `isInReview(charge)` dice si un cobro está en revisión de seguridad. Recibe la
+  transacción del API o el `event.data.transaction` de un webhook. También se
+  exporta `IN_REVIEW_DETAILED_STATUSES`.
+- **Cambia comportamiento** del API: `detailedStatus` ya no es solo informativo.
+  Con `AUTHORISED_TO_VALIDATE` o `WAITING_AUTHORISATION_TO_VALIDATE` el cobro
+  está en revisión y no es final, aunque `status` diga `DECLINED` (salvo
+  `APPROVED`, `REFUNDED` o `VOIDED`). No vence a los 30 minutos: puede durar
+  días. No lo cobres de nuevo ni crees otro cobro.
+- Al entrar en revisión no llega ningún webhook. Al resolverse llega
+  `payment.approved` o `payment.declined`; si ya estaba `DECLINED` y se anula,
+  no llega nada.
+- Errores nuevos, los dos con `retryable: false`:
+  - 409 `payment/in-review` al repetir `charges.create` con la llave de un cobro
+    en revisión: no uses una llave nueva;
+  - 409 `collections/payment-in-review` al anular una deuda con un pago en
+    revisión, registrarle un pago manual o cambiar su monto, vencimiento, mora u
+    opciones de pago.
+- `Receivable.paymentInReview`: `true` si la deuda tiene un pago en revisión. Solo
+  viene al consultar la deuda, no en los webhooks.
+
+### Cobros
+
+- `charges.create` acepta `cancelUrl`: la página de tu sitio para quien sale del
+  checkout sin terminar de pagar.
+- `customerPhone` admite espacios, guiones, puntos y paréntesis. Si no es un
+  teléfono de 7 a 15 dígitos se ignora; nunca rechaza el cobro.
+- Errores nuevos: 422 `payment-method/suspended` (Winora suspendió en tu comercio
+  el medio que pide el cobro; también en `subscriptions.create` con
+  `paymentTokenId`) y 429 `risk/busy` (repite con la misma llave).
+
+### Cartera
+
+- `Receivable.discountTotal`: el descuento por pronto pago aplicado. Si en tus
+  pruebas armas un `Receivable` a mano, TypeScript te pedirá el campo.
+- `amountOptions` acepta `kind` (`'partial'` o `'early'`, pronto pago) y
+  `validUntil`. Si Winora no te habilitó el pronto pago, `'early'` responde 403
+  `collections/early-discount-not-enabled`.
+- `receivables.create` y `createBatch` aceptan `notify`: avisar por correo al
+  deudor.
+- `receivables.recordPayment` acepta `sendReceipt`: enviarle el comprobante.
+
 ## 0.1.0 — 2026-11-17
 
 ### Webhooks

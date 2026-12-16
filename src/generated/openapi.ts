@@ -13,7 +13,7 @@ export interface paths {
         put?: never;
         /**
          * Crear un cobro (devuelve el link de pago alojado)
-         * @description Crea el cobro en PENDING y devuelve `checkoutUrl`. El checkout ofrece los medios que tu comercio tiene habilitados en el modo de la llave, cruzados con `allowedMethods` si lo mandas (si no queda ninguno: 400 `payment/no-allowed-methods`). Con `paymentTokenId`, la tarjeta tiene que ser de tu comercio (404 `token/not-found`) y del mismo modo que la llave (409 `token/mode-mismatch`). Si el antifraude lo bloquea responde 422 `risk_blocked`. Un cobro que pasa a EXPIRED, ABANDONED, DECLINED o ERROR todavía puede terminar en APPROVED si el pago se confirma tarde: aplica siempre el último estado.
+         * @description Crea el cobro en PENDING y devuelve `checkoutUrl`. El checkout ofrece los medios que tu comercio tiene habilitados en el modo de la llave, cruzados con `allowedMethods` si lo mandas (si no queda ninguno: 400 `payment/no-allowed-methods`). Reintentar con la misma `Idempotency-Key` un cobro en revisión de seguridad (`detailedStatus` `AUTHORISED_TO_VALIDATE` o `WAITING_AUTHORISATION_TO_VALIDATE`) responde 409 `payment/in-review`: no crees otro cobro. Con `paymentTokenId`, la tarjeta tiene que ser de tu comercio (404 `token/not-found`) y del mismo modo que la llave (409 `token/mode-mismatch`). Si el antifraude lo bloquea responde 422 `risk_blocked`; si en ese momento llegan muchos cobros a la vez con el mismo correo, 429 `risk/busy`: repite con la misma llave. Si Winora suspendió el medio que el cobro necesita (tarjeta para `paymentTokenId`/`saveCard`, o todo lo de `allowedMethods`) responde 422 `payment-method/suspended`, también si suspendió todos los medios del comercio. Escríbenos a soporte. Un cobro que pasa a EXPIRED, ABANDONED, DECLINED o ERROR todavía puede terminar en APPROVED si el pago se confirma tarde: aplica siempre el último estado.
          */
         post: operations["postCharges"];
         delete?: never;
@@ -211,7 +211,7 @@ export interface paths {
         put?: never;
         /**
          * Crear una suscripción con una tarjeta ya guardada
-         * @description Crea la suscripción `active` (llega `subscription.created`); el primer periodo se cobra en la siguiente corrida del cobro automático (cada hora) y, si se aprueba, llega `subscription.charged`. Sin `paymentTokenId` no hay con qué cobrar: en esa corrida queda en mora (`past_due`) y, desde el segundo intento, llega `subscription.payment_method_required`. Errores propios: 404 `plan/not-found` y `token/not-found`; 409 `plan/inactive`, `plan/full` (sin cupos), `token/customer-mismatch` (la tarjeta es de otro correo), `token/mode-mismatch` (la tarjeta es del otro modo) y `token/reported-unauthorized`.
+         * @description Crea la suscripción `active` (llega `subscription.created`); el primer periodo se cobra en la siguiente corrida del cobro automático (cada hora) y, si se aprueba, llega `subscription.charged`. Sin `paymentTokenId` no hay con qué cobrar: en esa corrida queda en mora (`past_due`) y, desde el segundo intento, llega `subscription.payment_method_required`. Errores propios: 404 `plan/not-found` y `token/not-found`; 409 `plan/inactive`, `plan/full` (sin cupos), `token/customer-mismatch` (la tarjeta es de otro correo), `token/mode-mismatch` (la tarjeta es del otro modo) y `token/reported-unauthorized`; 422 `payment-method/suspended` si Winora suspendió la tarjeta en tu comercio y mandas `paymentTokenId`.
          */
         post: operations["postSubscriptions"];
         delete?: never;
@@ -794,7 +794,7 @@ export interface components {
                 cardLast4: string | null;
                 cus: string | null;
                 bank: string | null;
-                /** @description Estado detallado que reporta el procesador (p. ej. AUTHORISED). Solo informativo: decide por status. Puede venir null. */
+                /** @description Estado detallado que reporta el procesador (p. ej. AUTHORISED). Decide por status, salvo AUTHORISED_TO_VALIDATE y WAITING_AUTHORISATION_TO_VALIDATE: el cobro está en revisión de seguridad y no es final aunque status diga PENDING o DECLINED; no lo vuelvas a cobrar. Puede venir null. */
                 detailedStatus: string | null;
                 acquirerResponseCode: string | null;
                 acquirerResponseMessage: string | null;
@@ -854,7 +854,7 @@ export interface components {
             cardLast4: string | null;
             cus: string | null;
             bank: string | null;
-            /** @description Estado detallado que reporta el procesador (p. ej. AUTHORISED). Solo informativo: decide por status. Puede venir null. */
+            /** @description Estado detallado que reporta el procesador (p. ej. AUTHORISED). Decide por status, salvo AUTHORISED_TO_VALIDATE y WAITING_AUTHORISATION_TO_VALIDATE: el cobro está en revisión de seguridad y no es final aunque status diga PENDING o DECLINED; no lo vuelvas a cobrar. Puede venir null. */
             detailedStatus: string | null;
             acquirerResponseCode: string | null;
             acquirerResponseMessage: string | null;
@@ -894,6 +894,8 @@ export interface components {
             concept: string;
             amount: number;
             chargesTotal: number;
+            /** @description Descuento por pronto pago aplicado, en pesos enteros. amount no cambia: amount + chargesTotal = lo pagado (neto de reembolsos) + discountTotal + balance. Una deuda pagada con pronto pago llega como receivable.paid con un pago menor que amount. */
+            discountTotal: number;
             balance: number;
             currency: string;
             dueDate: string;
@@ -928,6 +930,8 @@ export interface components {
                 [key: string]: unknown;
             }) | null;
             payUrl: string | null;
+            /** @description true si la deuda tiene un pago en línea en revisión de seguridad. Mientras tanto queda congelada: anularla, cambiar su monto o registrar un pago manual responde 409 collections/payment-in-review. Solo viene al consultar la deuda por la API, no en los webhooks. Ausente = no. */
+            paymentInReview?: boolean;
             paidAt: string | null;
             voidedAt: string | null;
             createdAt: string;
@@ -946,6 +950,8 @@ export interface components {
                     concept: string;
                     amount: number;
                     chargesTotal: number;
+                    /** @description Descuento por pronto pago aplicado, en pesos enteros. amount no cambia: amount + chargesTotal = lo pagado (neto de reembolsos) + discountTotal + balance. Una deuda pagada con pronto pago llega como receivable.paid con un pago menor que amount. */
+                    discountTotal: number;
                     balance: number;
                     currency: string;
                     dueDate: string;
@@ -980,6 +986,8 @@ export interface components {
                         [key: string]: unknown;
                     }) | null;
                     payUrl: string | null;
+                    /** @description true si la deuda tiene un pago en línea en revisión de seguridad. Mientras tanto queda congelada: anularla, cambiar su monto o registrar un pago manual responde 409 collections/payment-in-review. Solo viene al consultar la deuda por la API, no en los webhooks. Ausente = no. */
+                    paymentInReview?: boolean;
                     paidAt: string | null;
                     voidedAt: string | null;
                     createdAt: string;
@@ -1287,6 +1295,7 @@ export interface operations {
                     /** @enum {string} */
                     customerDocType?: "CC" | "NIT" | "CE" | "TI" | "PP";
                     customerDocNumber?: string;
+                    /** @description Opcional. Se aceptan espacios, guiones, puntos y paréntesis («300 123 4567»). Si no es un teléfono de 7 a 15 dígitos se ignora; nunca rechaza el cobro. */
                     customerPhone?: string;
                     customerCity?: string;
                     customerAddress?: string;
@@ -1299,7 +1308,12 @@ export interface operations {
                     paymentTokenId?: string;
                     /** Format: uri */
                     returnUrl?: string;
-                    /** @description Medios que ve el comprador en el checkout de este cobro: "card" (tarjeta) y/o "pse". Se cruzan con los medios que tu comercio tiene activos en el modo de la llave; si ninguno queda activo, la creación responde 400 (payment/no-allowed-methods). saveCard y paymentTokenId necesitan "card" (si no, 400 payment/allowed-methods-need-card). Sin el campo, o con null, se ofrecen todos tus medios activos. */
+                    /**
+                     * Format: uri
+                     * @description Página de tu sitio para quien sale del checkout sin terminar de pagar (por ejemplo, el carrito). Con este campo el checkout muestra «Volver al comercio» antes de pagar. Salir no anula el cobro: consulta su estado antes de crear otro.
+                     */
+                    cancelUrl?: string;
+                    /** @description Medios que ve el comprador en el checkout de este cobro: "card" (tarjeta) y/o "pse". Se cruzan con los medios que tu comercio tiene activos en el modo de la llave; si ninguno queda activo, la creación responde 400 (payment/no-allowed-methods). saveCard y paymentTokenId necesitan "card" (si no, 400 payment/allowed-methods-need-card). Si lo que pides está suspendido por Winora en tu comercio, responde 422 (payment-method/suspended). Sin el campo, o con null, se ofrecen todos tus medios activos. */
                     allowedMethods?: ("card" | "pse")[] | null;
                 } & {
                     [key: string]: unknown;
@@ -1573,9 +1587,18 @@ export interface operations {
                         label: string;
                         /** @description Pesos colombianos enteros (no centavos): 50000 son $50.000. */
                         amount: number;
+                        /**
+                         * @description 'partial' (abono, lo de siempre; es el valor si no se envía) o 'early' (pronto pago: salda la deuda si se paga a más tardar en validUntil; la diferencia queda en discountTotal). El pronto pago lo habilita Winora: si no está habilitado responde 403 collections/early-discount-not-enabled.
+                         * @enum {string}
+                         */
+                        kind?: "partial" | "early";
+                        /** @description Último día (inclusive, hora de Colombia) en que vale el pronto pago, AAAA-MM-DD. Obligatorio en 'early'; solo va en 'early'. */
+                        validUntil?: string;
                     } & {
                         [key: string]: unknown;
                     })[];
+                    /** @description Avisar por correo al deudor que tiene un cobro nuevo. Sin este campo se usa lo que el comercio configuró en su panel para la API. Solo en modo real y si Winora habilitó los avisos al comercio; respeta la Ley 2300 (horario y un contacto por semana). */
+                    notify?: boolean;
                 } & {
                     [key: string]: unknown;
                 };
@@ -1669,6 +1692,13 @@ export interface operations {
                         label: string;
                         /** @description Pesos colombianos enteros (no centavos): 50000 son $50.000. */
                         amount: number;
+                        /**
+                         * @description 'partial' (abono, lo de siempre; es el valor si no se envía) o 'early' (pronto pago: salda la deuda si se paga a más tardar en validUntil; la diferencia queda en discountTotal). El pronto pago lo habilita Winora: si no está habilitado responde 403 collections/early-discount-not-enabled.
+                         * @enum {string}
+                         */
+                        kind?: "partial" | "early";
+                        /** @description Último día (inclusive, hora de Colombia) en que vale el pronto pago, AAAA-MM-DD. Obligatorio en 'early'; solo va en 'early'. */
+                        validUntil?: string;
                     } & {
                         [key: string]: unknown;
                     })[];
@@ -1722,6 +1752,8 @@ export interface operations {
                     method: "cash" | "transfer" | "deposit" | "card_terminal" | "other";
                     paidOn: string;
                     note?: string;
+                    /** @description Enviar el comprobante del pago al correo registrado del deudor, 10 minutos después (quitar el pago antes lo cancela). Sin valor: el ajuste del comercio. */
+                    sendReceipt?: boolean;
                 } & {
                     [key: string]: unknown;
                 };
@@ -1829,9 +1861,18 @@ export interface operations {
                             label: string;
                             /** @description Pesos colombianos enteros (no centavos): 50000 son $50.000. */
                             amount: number;
+                            /**
+                             * @description 'partial' (abono, lo de siempre; es el valor si no se envía) o 'early' (pronto pago: salda la deuda si se paga a más tardar en validUntil; la diferencia queda en discountTotal). El pronto pago lo habilita Winora: si no está habilitado responde 403 collections/early-discount-not-enabled.
+                             * @enum {string}
+                             */
+                            kind?: "partial" | "early";
+                            /** @description Último día (inclusive, hora de Colombia) en que vale el pronto pago, AAAA-MM-DD. Obligatorio en 'early'; solo va en 'early'. */
+                            validUntil?: string;
                         } & {
                             [key: string]: unknown;
                         })[];
+                        /** @description Avisar por correo al deudor que tiene un cobro nuevo. Sin este campo se usa lo que el comercio configuró en su panel para la API. Solo en modo real y si Winora habilitó los avisos al comercio; respeta la Ley 2300 (horario y un contacto por semana). */
+                        notify?: boolean;
                     } & {
                         [key: string]: unknown;
                     })[];

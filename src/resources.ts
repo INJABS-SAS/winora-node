@@ -107,7 +107,11 @@ export class Charges extends Resource {
     this.refunds = new ChargeRefunds(client);
   }
 
-  /** Crea el cobro; redirige a `checkoutUrl`. · postCharges */
+  /**
+   * Crea el cobro; redirige a `checkoutUrl`. Repetirlo con la misma llave
+   * devuelve el mismo cobro si sigue pendiente; si está en revisión, lanza 409
+   * `payment/in-review`: no crees otro con una llave nueva. · postCharges
+   */
   async create(body: ChargeCreateParams, opts?: WriteOptions): Promise<Charge> {
     // El API acepta la llave también en el cuerpo, pero le gana la cabecera
     // (que el SDK siempre manda): una llave en el cuerpo se ignoraba y un
@@ -129,7 +133,10 @@ export class Charges extends Resource {
     });
   }
 
-  /** Estado actual de un cobro. · getChargesId */
+  /**
+   * Estado actual de un cobro. Decide por `status`, salvo si `isInReview(tx)`:
+   * en revisión no es final, aunque diga DECLINED. · getChargesId
+   */
   async retrieve(id: string): Promise<Transaction> {
     return this.get(`/charges/${seg(id)}`);
   }
@@ -165,7 +172,11 @@ export class Receivables extends Resource {
     return this.paged('/receivables', query);
   }
 
-  /** Corrige una deuda pendiente (al menos un campo). · patchReceivablesId */
+  /**
+   * Corrige una deuda pendiente (al menos un campo). Con un pago en revisión,
+   * cambiar el monto, el vencimiento, la mora o las opciones de pago lanza 409
+   * `collections/payment-in-review`. · patchReceivablesId
+   */
   async update(
     id: string,
     body: BodyOf<'patchReceivablesId'>,
@@ -174,12 +185,18 @@ export class Receivables extends Resource {
     return this.write('PATCH', `/receivables/${seg(id)}`, body, opts);
   }
 
-  /** Anula una deuda pendiente: el link deja de cobrar. · postReceivablesIdVoid */
+  /**
+   * Anula una deuda pendiente: el link deja de cobrar. Con un pago en
+   * revisión lanza 409 `collections/payment-in-review`. · postReceivablesIdVoid
+   */
   async void(id: string, opts?: WriteOptions): Promise<Receivable> {
     return this.write('POST', `/receivables/${seg(id)}/void`, undefined, opts);
   }
 
-  /** Registra un pago recibido por fuera de Winora. · postReceivablesIdPayments */
+  /**
+   * Registra un pago recibido por fuera de Winora. Con un pago en revisión
+   * lanza 409 `collections/payment-in-review`. · postReceivablesIdPayments
+   */
   async recordPayment(
     id: string,
     body: BodyOf<'postReceivablesIdPayments'>,

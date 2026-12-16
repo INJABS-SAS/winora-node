@@ -44,7 +44,7 @@ export type _Methods = Assert<
 export type _Query = Assert<Has<QueryOf<'getCharges'>, 'status'>>;
 
 // ── Recursos: TypeScript ataja los errores antes de llegar al API ──
-import { Winora } from './index.js';
+import { Winora, isInReview } from './index.js';
 
 export async function _recursos(w: Winora) {
   // @ts-expect-error — crear un cobro exige monto, referencia y correo.
@@ -72,6 +72,10 @@ export async function _recursos(w: Winora) {
   for await (const t of w.receivables.list({ status: 'open' })) void t.balance;
   void tx;
   void charge.checkoutUrl;
+  isInReview(await w.charges.retrieve('tx-1'));
+  isInReview(charge.transaction);
+  // @ts-expect-error — va la transacción, no el cobro creado completo.
+  isInReview(charge);
 }
 
 // ── Webhooks: eventos tipados por `type` ──
@@ -112,6 +116,9 @@ export function _narrowing(event: WinoraEvent) {
   if (event.type === 'payment.approved') {
     const amount: number = event.data.transaction.amount;
     void amount;
+    isInReview(event.data.transaction);
+    // @ts-expect-error — va la transacción, no el evento.
+    isInReview(event);
     // @ts-expect-error — un pago no trae `receivable`.
     void event.data.receivable;
   }
