@@ -13,7 +13,7 @@ export interface paths {
         put?: never;
         /**
          * Crear un cobro (devuelve el link de pago alojado)
-         * @description Crea el cobro en PENDING y devuelve `checkoutUrl`. El checkout ofrece los medios que tu comercio tiene habilitados en el modo de la llave, cruzados con `allowedMethods` si lo mandas (si no queda ninguno: 400 `payment/no-allowed-methods`). Reintentar con la misma `Idempotency-Key` un cobro en revisión de seguridad (`detailedStatus` `AUTHORISED_TO_VALIDATE` o `WAITING_AUTHORISATION_TO_VALIDATE`) responde 409 `payment/in-review`: no crees otro cobro. Con `paymentTokenId`, la tarjeta tiene que ser de tu comercio (404 `token/not-found`) y del mismo modo que la llave (409 `token/mode-mismatch`). Si el antifraude lo bloquea responde 422 `risk_blocked`; si en ese momento llegan muchos cobros a la vez con el mismo correo, 429 `risk/busy`: repite con la misma llave. Si Winora suspendió el medio que el cobro necesita (tarjeta para `paymentTokenId`/`saveCard`, o todo lo de `allowedMethods`) responde 422 `payment-method/suspended`, también si suspendió todos los medios del comercio. Escríbenos a soporte. Un cobro que pasa a EXPIRED, ABANDONED, DECLINED o ERROR todavía puede terminar en APPROVED si el pago se confirma tarde: aplica siempre el último estado.
+         * @description Crea el cobro en PENDING y devuelve `checkoutUrl`. El checkout ofrece los medios que tu comercio tiene habilitados en el modo de la llave, cruzados con `allowedMethods` si lo mandas (si no queda ninguno: 400 `payment/no-allowed-methods`). Reintentar con la misma `Idempotency-Key` un cobro en revisión de seguridad (`detailedStatus` `AUTHORISED_TO_VALIDATE` o `WAITING_AUTHORISATION_TO_VALIDATE`) responde 409 `payment/in-review`: no crees otro cobro. Si el cobro de esa llave ya se envió al banco (el comprador empezó a pagar) y no se puede entregar un formulario nuevo, responde 409 `payment/sent-to-bank`: el cobro sigue PENDING; consúltalo y no crees otro. Con `paymentTokenId`, la tarjeta tiene que ser de tu comercio (404 `token/not-found`) y del mismo modo que la llave (409 `token/mode-mismatch`). Si el antifraude lo bloquea responde 422 `risk_blocked`; si en ese momento llegan muchos cobros a la vez con el mismo correo, 429 `risk/busy`: repite con la misma llave. Si Winora suspendió el medio que el cobro necesita (tarjeta para `paymentTokenId`/`saveCard`, o todo lo de `allowedMethods`) responde 422 `payment-method/suspended`, también si suspendió todos los medios del comercio. Escríbenos a soporte. Un cobro que pasa a EXPIRED, ABANDONED, DECLINED o ERROR todavía puede terminar en APPROVED si el pago se confirma tarde: aplica siempre el último estado.
          */
         post: operations["postCharges"];
         delete?: never;
@@ -168,7 +168,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Listar planes del comercio */
+        /**
+         * Listar planes del comercio
+         * @description Los planes no tienen modo: el mismo plan sirve con la llave de pruebas y con la de producción. Lo que tiene modo es cada suscripción.
+         */
         get: operations["getSubscriptionPlans"];
         put?: never;
         /**
@@ -206,12 +209,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Listar suscripciones del comercio */
+        /**
+         * Listar suscripciones del comercio
+         * @description Solo las del modo de la llave: con wk_test_ las de pruebas, con wk_live_ las de producción.
+         */
         get: operations["getSubscriptions"];
         put?: never;
         /**
          * Crear una suscripción con una tarjeta ya guardada
-         * @description Crea la suscripción `active` (llega `subscription.created`); el primer periodo se cobra en la siguiente corrida del cobro automático (cada hora) y, si se aprueba, llega `subscription.charged`. Sin `paymentTokenId` no hay con qué cobrar: en esa corrida queda en mora (`past_due`) y, desde el segundo intento, llega `subscription.payment_method_required`. Errores propios: 404 `plan/not-found` y `token/not-found`; 409 `plan/inactive`, `plan/full` (sin cupos), `token/customer-mismatch` (la tarjeta es de otro correo), `token/mode-mismatch` (la tarjeta es del otro modo) y `token/reported-unauthorized`; 422 `payment-method/suspended` si Winora suspendió la tarjeta en tu comercio y mandas `paymentTokenId`.
+         * @description Crea la suscripción `active` (llega `subscription.created`); el primer periodo se cobra en la siguiente corrida del cobro automático (cada hora) y, si se aprueba, llega `subscription.charged`. Sin `paymentTokenId` no hay con qué cobrar: en esa corrida queda en mora (`past_due`) y, desde el segundo intento, llega `subscription.payment_method_required`. Errores propios: 404 `plan/not-found` y `token/not-found`; 409 `plan/inactive`, `plan/full` (sin cupos), `token/customer-mismatch` (la tarjeta es de otro correo), `token/mode-mismatch` (la tarjeta es del otro modo) y `token/reported-unauthorized`; 422 `payment-method/suspended` si Winora suspendió la tarjeta en tu comercio y mandas `paymentTokenId`, y 422 `risk_blocked` si el precio del plan pasa de un tope de monto que Winora le fijó a tu comercio (solo en producción): no se crea la suscripción.
          */
         post: operations["postSubscriptions"];
         delete?: never;
@@ -227,7 +233,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Detalle de suscripción */
+        /**
+         * Detalle de suscripción
+         * @description Una suscripción del otro modo (creada con la llave de pruebas si usas la de producción, o al revés) responde 404 `subscription/not-found`. Lo mismo en sus cobros y en pausar, reanudar, cancelar y cambiar plan.
+         */
         get: operations["getSubscriptionsSubId"];
         put?: never;
         post?: never;
@@ -268,7 +277,7 @@ export interface paths {
         put?: never;
         /**
          * Cambiar plan (aplica al próximo período)
-         * @description Sin prorrateo: el periodo en curso queda como está y el plan nuevo se cobra desde el siguiente. Errores propios: 404 `plan/not-found`; 409 `plan/inactive`, `plan/full` (el plan nuevo no tiene cupos) y `subscription/canceled`.
+         * @description Sin prorrateo: el periodo en curso queda como está y el plan nuevo se cobra desde el siguiente. Errores propios: 404 `plan/not-found`; 409 `plan/inactive`, `plan/full` (el plan nuevo no tiene cupos) y `subscription/canceled`; 422 `risk_blocked` si el precio del plan nuevo no está permitido en el comercio.
          */
         post: operations["postSubscriptionsSubIdChangePlan"];
         delete?: never;
@@ -763,6 +772,7 @@ export interface components {
             transaction: {
                 /** Format: uuid */
                 id: string;
+                /** @description Siempre "procesador". Es informativo: no decidas nada por este campo. */
                 provider: string;
                 amount: number;
                 currency: string;
@@ -823,6 +833,7 @@ export interface components {
         Transaction: {
             /** Format: uuid */
             id: string;
+            /** @description Siempre "procesador". Es informativo: no decidas nada por este campo. */
             provider: string;
             amount: number;
             currency: string;
@@ -1102,6 +1113,7 @@ export interface components {
             total: number;
             totalPages: number;
         };
+        /** @description Cada respuesta de error de cada operación lista en la extensión `x-error-codes` los códigos que puede traer con ese estado: `code`, `meaning` (qué pasó), `action` (qué hacer: corregir, reintentar, consultar, esperar, no cobrar de nuevo o no reintentar) y a veces `note` (lo propio de esa operación). En `examples` hay un cuerpo de ejemplo por código. */
         Error: {
             /** @constant */
             ok: false;
@@ -1110,12 +1122,20 @@ export interface components {
                 code: string;
                 /** @description Mensaje en español, apto para mostrar. */
                 message: string;
+                /** @description Solo en `validation/invalid-input`: qué campo falló y por qué (campo → mensajes). */
+                details?: {
+                    [key: string]: string[];
+                };
+                /** @description Datos para seguir, en algunos códigos (p. ej. `methods` en `payment-method/suspended`). */
+                context?: {
+                    [key: string]: unknown;
+                };
             };
         };
     };
     responses: {
-        /** @description Datos inválidos o un dato que hay que corregir (no reintentar sin cambiarlo). */
-        E400: {
+        /** @description Falta la llave de API o no sirve: no existe o fue revocada, la cuenta está suspendida o cerrada, o es una llave wk_live_ sin la verificación aprobada. Códigos: `api/missing-key`, `api/invalid-key`. */
+        Unauthorized: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1123,53 +1143,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Falta la llave de API o no es válida. */
-        E401: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description La cuenta no puede operar (en revisión, suspendida o cerrada) o el módulo no está activo. */
-        E403: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description No existe, o no es de tu cuenta. */
-        E404: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description Conflicto con el estado actual del recurso. */
-        E409: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description Conflicto con el estado actual, o una Idempotency-Key reutilizada con otros datos. */
-        E409Idempotent: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description Demasiadas peticiones (más de 60 cada 10 segundos con la misma llave, o muchos intentos con llaves inválidas desde tu IP): espera los segundos que dice Retry-After y reintenta. */
-        E429: {
+        /** @description Demasiadas peticiones: espera los segundos que dice Retry-After y reintenta. Códigos: `api/too-many-failed-attempts`, `api/rate-limited`. */
+        TooManyRequests: {
             headers: {
                 /** @description Segundos a esperar antes de repetir la petición. */
                 "Retry-After"?: number;
@@ -1179,8 +1154,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Error de Winora o de la pasarela: puedes reintentar. */
-        E5XXRead: {
+        /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `http/400`. */
+        InvalidId: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1188,8 +1163,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Error de Winora o de la pasarela. El intento quedó registrado como fallido: repetirlo con la misma Idempotency-Key devuelve ese fallo. Consulta el estado y, si no quedó hecho, reintenta con una llave nueva. (La misma llave sirve cuando no recibiste respuesta: red caída o timeout). */
-        E5XXIdempotent: {
+        /** @description Falla de Winora. Es una consulta: puedes reintentar en unos segundos. Códigos: `internal/error`. */
+        ServerErrorRead: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1197,8 +1172,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Error de Winora o de la pasarela. Esta operación no acepta Idempotency-Key: no reintentes a ciegas, consulta primero si se creó. */
-        E5XXNotIdempotent: {
+        /** @description Falla de Winora a mitad de la operación. Repetirla con la misma Idempotency-Key no la intenta de nuevo: responde 409 request/indeterminate. Consulta el estado y, si no quedó hecho, reintenta con una llave nueva. La misma llave es para cuando no recibiste ninguna respuesta (red caída o timeout). Si no mandaste Idempotency-Key, no repitas: consulta primero si quedó hecha. Códigos: `internal/error`. */
+        ServerErrorIdempotent: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1242,6 +1217,65 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "items": [
+                     *           {
+                     *             "id": "9b4a2c1e-6d3f-4a8b-b2c5-1e7f9a0d3c41",
+                     *             "provider": "procesador",
+                     *             "amount": 50000,
+                     *             "currency": "COP",
+                     *             "reference": "Pedido 1001",
+                     *             "description": "Camiseta talla M",
+                     *             "status": "APPROVED",
+                     *             "checkoutState": "PAYMENT_SUBMITTED",
+                     *             "checkoutOpenedAt": "2026-12-01T15:05:10.000Z",
+                     *             "checkoutSubmittedAt": "2026-12-01T15:06:02.000Z",
+                     *             "checkoutLeftAt": null,
+                     *             "paymentMethod": "card",
+                     *             "providerTxId": "4f9c2a7e1b3d4c5e8a6b9d0f2e1c3a5b",
+                     *             "customerEmail": "ana@correo.com",
+                     *             "customerFirstName": "Ana",
+                     *             "customerLastName": "Pérez",
+                     *             "customerDocType": "CC",
+                     *             "customerDocNumber": "1020304050",
+                     *             "customerPhone": "3001234567",
+                     *             "customerCity": null,
+                     *             "customerAddress": null,
+                     *             "authNumber": "084512",
+                     *             "cardBrand": "VISA",
+                     *             "cardLast4": "0326",
+                     *             "cus": null,
+                     *             "bank": null,
+                     *             "detailedStatus": "AUTHORISED",
+                     *             "acquirerResponseCode": null,
+                     *             "acquirerResponseMessage": null,
+                     *             "cardPan": "457562******0326",
+                     *             "cardType": "CREDIT",
+                     *             "cardCountry": "CO",
+                     *             "installments": 1,
+                     *             "ipAddress": null,
+                     *             "refundedAmount": 0,
+                     *             "winoraFee": 1450,
+                     *             "returnUrl": "https://tu-sitio.com/gracias",
+                     *             "allowedMethods": null,
+                     *             "mode": "test",
+                     *             "source": "api",
+                     *             "createdAt": "2026-12-01T15:04:05.000Z",
+                     *             "updatedAt": "2026-12-01T15:06:09.000Z"
+                     *           }
+                     *         ],
+                     *         "meta": {
+                     *           "page": 1,
+                     *           "pageSize": 25,
+                     *           "total": 1,
+                     *           "totalPages": 1
+                     *         }
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1252,13 +1286,18 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     postCharges: {
@@ -1327,6 +1366,58 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "transaction": {
+                     *           "id": "9b4a2c1e-6d3f-4a8b-b2c5-1e7f9a0d3c41",
+                     *           "provider": "procesador",
+                     *           "amount": 50000,
+                     *           "currency": "COP",
+                     *           "reference": "Pedido 1001",
+                     *           "description": "Camiseta talla M",
+                     *           "status": "PENDING",
+                     *           "checkoutState": null,
+                     *           "checkoutOpenedAt": null,
+                     *           "checkoutSubmittedAt": null,
+                     *           "checkoutLeftAt": null,
+                     *           "paymentMethod": null,
+                     *           "providerTxId": null,
+                     *           "customerEmail": "ana@correo.com",
+                     *           "customerFirstName": "Ana",
+                     *           "customerLastName": "Pérez",
+                     *           "customerDocType": "CC",
+                     *           "customerDocNumber": "1020304050",
+                     *           "customerPhone": "3001234567",
+                     *           "customerCity": null,
+                     *           "customerAddress": null,
+                     *           "authNumber": null,
+                     *           "cardBrand": null,
+                     *           "cardLast4": null,
+                     *           "cus": null,
+                     *           "bank": null,
+                     *           "detailedStatus": null,
+                     *           "acquirerResponseCode": null,
+                     *           "acquirerResponseMessage": null,
+                     *           "cardPan": null,
+                     *           "cardType": null,
+                     *           "cardCountry": null,
+                     *           "installments": null,
+                     *           "ipAddress": null,
+                     *           "refundedAmount": 0,
+                     *           "winoraFee": 1450,
+                     *           "returnUrl": "https://tu-sitio.com/gracias",
+                     *           "allowedMethods": null,
+                     *           "mode": "test",
+                     *           "source": "api",
+                     *           "createdAt": "2026-12-01T15:04:05.000Z",
+                     *           "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *         },
+                     *         "checkoutUrl": "https://secure.winorapay.com/checkout/9b4a2c1e-6d3f-4a8b-b2c5-1e7f9a0d3c41"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1334,13 +1425,81 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`, `payment/invalid-customer-email`, `payment/allowed-methods-need-card`, `payment/no-allowed-methods`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description La cuenta todavía no puede cobrar en producción, o dejó de operar. Códigos: `gateway/awaiting-credentials`, `org/suspended`, `org/closed`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción); o a tu cuenta le falta la configuración de cobro para el modo de la llave. Códigos: `token/not-found`, `platform-credentials/not-configured`, `acquirer/not-connected`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con un cobro que ya existe con esa Idempotency-Key, o el comercio todavía no puede cobrar en el modo de la llave. Códigos: `payment/in-review`, `payment/sent-to-bank`, `payment/already-processed`, `payment/idempotency-mismatch`, `token/mode-mismatch`, `acquirer/not-validated`, `acquirer/live-credentials-missing`, `acquirer/no-methods`, `acquirer/methods-suspended`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Winora no deja crear este cobro: lo frenó una regla de riesgo o el medio de pago está suspendido en tu comercio (mira error.code). No reintentes enseguida: repetirlo de inmediato da el mismo error. Códigos: `payment-method/suspended`, `risk_blocked`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Demasiadas peticiones, o el antifraude está ocupado con otros cobros del mismo correo o IP: espera (Retry-After, si viene) y reintenta con la misma Idempotency-Key. Códigos: `risk/busy`, `api/too-many-failed-attempts`, `api/rate-limited`. */
+            429: {
+                headers: {
+                    /** @description Segundos a esperar antes de repetir la petición. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description La pasarela no respondió a tiempo o rechazó el pago: el cobro queda en ERROR. Búscalo antes de crear otro con una llave nueva, y no lo crees si ya entregaste el checkoutUrl de ese cobro: un ERROR todavía puede aprobarse tarde. Códigos: `payment/provider-error`. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Falla de Winora. Repite con la misma Idempotency-Key y los mismos datos: si el cobro alcanzó a crearse te devuelve ese mismo cobro (o el error que corresponda a su estado); si no, lo crea. No uses una llave nueva sin buscar antes el cobro (GET /charges?q= con tu reference). Si no mandaste Idempotency-Key, no repitas: busca primero el cobro. Códigos: `crypto/unknown-key`, `crypto/decrypt-failed`, `internal/error`. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getChargesId: {
@@ -1360,6 +1519,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "9b4a2c1e-6d3f-4a8b-b2c5-1e7f9a0d3c41",
+                     *         "provider": "procesador",
+                     *         "amount": 50000,
+                     *         "currency": "COP",
+                     *         "reference": "Pedido 1001",
+                     *         "description": "Camiseta talla M",
+                     *         "status": "APPROVED",
+                     *         "checkoutState": "PAYMENT_SUBMITTED",
+                     *         "checkoutOpenedAt": "2026-12-01T15:05:10.000Z",
+                     *         "checkoutSubmittedAt": "2026-12-01T15:06:02.000Z",
+                     *         "checkoutLeftAt": null,
+                     *         "paymentMethod": "card",
+                     *         "providerTxId": "4f9c2a7e1b3d4c5e8a6b9d0f2e1c3a5b",
+                     *         "customerEmail": "ana@correo.com",
+                     *         "customerFirstName": "Ana",
+                     *         "customerLastName": "Pérez",
+                     *         "customerDocType": "CC",
+                     *         "customerDocNumber": "1020304050",
+                     *         "customerPhone": "3001234567",
+                     *         "customerCity": null,
+                     *         "customerAddress": null,
+                     *         "authNumber": "084512",
+                     *         "cardBrand": "VISA",
+                     *         "cardLast4": "0326",
+                     *         "cus": null,
+                     *         "bank": null,
+                     *         "detailedStatus": "AUTHORISED",
+                     *         "acquirerResponseCode": null,
+                     *         "acquirerResponseMessage": null,
+                     *         "cardPan": "457562******0326",
+                     *         "cardType": "CREDIT",
+                     *         "cardCountry": "CO",
+                     *         "installments": 1,
+                     *         "ipAddress": null,
+                     *         "refundedAmount": 0,
+                     *         "winoraFee": 1450,
+                     *         "returnUrl": "https://tu-sitio.com/gracias",
+                     *         "allowedMethods": null,
+                     *         "mode": "test",
+                     *         "source": "api",
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:06:09.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1367,13 +1575,19 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            400: components["responses"]["InvalidId"];
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `payment/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     getChargesIdRefunds: {
@@ -1393,6 +1607,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": [
+                     *         {
+                     *           "id": "c7e1a9d2-4b6f-4e3a-8c5d-2f1b7a9e6d30",
+                     *           "transactionId": "9b4a2c1e-6d3f-4a8b-b2c5-1e7f9a0d3c41",
+                     *           "amount": 20000,
+                     *           "reason": "Devolución parcial",
+                     *           "status": "approved",
+                     *           "providerRefundId": "8d2e4f6a0b1c3d5e7f9a1b2c3d4e5f6a",
+                     *           "createdAt": "2026-12-02T10:00:00.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1400,13 +1630,10 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            400: components["responses"]["InvalidId"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     postChargesIdRefunds: {
@@ -1439,6 +1666,20 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "c7e1a9d2-4b6f-4e3a-8c5d-2f1b7a9e6d30",
+                     *         "transactionId": "9b4a2c1e-6d3f-4a8b-b2c5-1e7f9a0d3c41",
+                     *         "amount": 20000,
+                     *         "reason": "Devolución parcial",
+                     *         "status": "pending",
+                     *         "providerRefundId": null,
+                     *         "createdAt": "2026-12-02T10:00:00.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1446,13 +1687,53 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`, `refund/invalid-amount`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción); o a tu cuenta le falta la configuración de cobro para el modo de la llave. Códigos: `payment/not-found`, `acquirer/not-connected`, `platform-credentials/not-configured`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado del cobro o de otro reembolso, o la Idempotency-Key ya se usó para otro reembolso. Códigos: `refund/idempotency-mismatch`, `refund/not-refundable`, `refund/no-provider-tx`, `refund/pending-confirmation`, `refund/provider-mismatch`, `refund/concurrent-conflict`, `acquirer/not-validated`, `acquirer/live-credentials-missing`, `acquirer/no-methods`, `acquirer/methods-suspended`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            /** @description La pasarela no respondió o rechazó el reembolso. Si la pasarela no contesta a tiempo al reembolsar, no es error: responde 201 con status "pending". Códigos: `refund/provider-error`. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Falla de Winora. Puede pasar con el dinero ya devuelto: antes de reintentar, revisa GET /charges/{id}/refunds. Con la misma Idempotency-Key recibes el reembolso registrado, no uno nuevo. Códigos: `crypto/unknown-key`, `crypto/decrypt-failed`, `internal/error`. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     postDebtors: {
@@ -1487,6 +1768,20 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "a2b4c6d8-e0f1-4a3b-8c5d-7e9f1a2b3c4d",
+                     *         "fullName": "Ana Pérez",
+                     *         "docType": "CC",
+                     *         "docNumber": "1020304050",
+                     *         "email": "ana@correo.com",
+                     *         "phone": "3001234567",
+                     *         "statementUrl": "https://secure.winorapay.com/cartera/estado/p7Hq2Lm9Xc4Vb1Nz"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1494,13 +1789,36 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Cartera no está activo o está restringido por mora. Códigos: `collections/module-not-active`, `modules/restricted`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`, `collections/debtor-has-live-debts`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     getReceivables: {
@@ -1526,6 +1844,50 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "items": [
+                     *           {
+                     *             "id": "3d8f6a2b-1c4e-4b7a-9f0d-6e2c8a5b1f47",
+                     *             "externalRef": "FAC-1001",
+                     *             "concept": "Cuota de diciembre",
+                     *             "amount": 120000,
+                     *             "chargesTotal": 0,
+                     *             "discountTotal": 0,
+                     *             "balance": 120000,
+                     *             "currency": "COP",
+                     *             "dueDate": "2026-12-31",
+                     *             "status": "open",
+                     *             "overdue": false,
+                     *             "mode": "test",
+                     *             "project": null,
+                     *             "debtor": {
+                     *               "id": "a2b4c6d8-e0f1-4a3b-8c5d-7e9f1a2b3c4d",
+                     *               "fullName": "Ana Pérez",
+                     *               "docType": "CC",
+                     *               "docNumber": "1020304050",
+                     *               "email": "ana@correo.com",
+                     *               "phone": "3001234567"
+                     *             },
+                     *             "form": null,
+                     *             "payUrl": "https://secure.winorapay.com/cartera/k3Jd8sQ2mX9vL0pZ",
+                     *             "paymentInReview": false,
+                     *             "paidAt": null,
+                     *             "voidedAt": null,
+                     *             "createdAt": "2026-12-01T15:04:05.000Z"
+                     *           }
+                     *         ],
+                     *         "meta": {
+                     *           "page": 1,
+                     *           "pageSize": 25,
+                     *           "total": 1,
+                     *           "totalPages": 1
+                     *         }
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1536,13 +1898,27 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Cartera no está activo. Códigos: `collections/module-not-active`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     postReceivables: {
@@ -1611,6 +1987,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "3d8f6a2b-1c4e-4b7a-9f0d-6e2c8a5b1f47",
+                     *         "externalRef": "FAC-1001",
+                     *         "concept": "Cuota de diciembre",
+                     *         "amount": 120000,
+                     *         "chargesTotal": 0,
+                     *         "discountTotal": 0,
+                     *         "balance": 120000,
+                     *         "currency": "COP",
+                     *         "dueDate": "2026-12-31",
+                     *         "status": "open",
+                     *         "overdue": false,
+                     *         "mode": "test",
+                     *         "project": null,
+                     *         "debtor": {
+                     *           "id": "a2b4c6d8-e0f1-4a3b-8c5d-7e9f1a2b3c4d",
+                     *           "fullName": "Ana Pérez",
+                     *           "docType": "CC",
+                     *           "docNumber": "1020304050",
+                     *           "email": "ana@correo.com",
+                     *           "phone": "3001234567"
+                     *         },
+                     *         "form": null,
+                     *         "payUrl": "https://secure.winorapay.com/cartera/k3Jd8sQ2mX9vL0pZ",
+                     *         "paymentInReview": false,
+                     *         "paidAt": null,
+                     *         "voidedAt": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1618,13 +2028,36 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`, `collections/option-not-below-amount`, `collections/option-below-min`, `collections/surcharge-over-cap`, `collections/early-after-due`, `collections/early-in-past`, `collections/project-not-found`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Cartera no está activo o está restringido por mora, o pediste algo (recargos, pronto pago, montos a escoger) que Winora no le ha habilitado a tu cuenta. Códigos: `collections/module-not-active`, `modules/restricted`, `collections/late-charges-not-enabled`, `collections/early-discount-not-enabled`, `collections/advanced-payments-not-enabled`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`, `collections/external-ref-taken`, `collections/debtor-has-live-debts`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     getReceivablesId: {
@@ -1644,6 +2077,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "3d8f6a2b-1c4e-4b7a-9f0d-6e2c8a5b1f47",
+                     *         "externalRef": "FAC-1001",
+                     *         "concept": "Cuota de diciembre",
+                     *         "amount": 120000,
+                     *         "chargesTotal": 0,
+                     *         "discountTotal": 0,
+                     *         "balance": 70000,
+                     *         "currency": "COP",
+                     *         "dueDate": "2026-12-31",
+                     *         "status": "partially_paid",
+                     *         "overdue": false,
+                     *         "mode": "test",
+                     *         "project": null,
+                     *         "debtor": {
+                     *           "id": "a2b4c6d8-e0f1-4a3b-8c5d-7e9f1a2b3c4d",
+                     *           "fullName": "Ana Pérez",
+                     *           "docType": "CC",
+                     *           "docNumber": "1020304050",
+                     *           "email": "ana@correo.com",
+                     *           "phone": "3001234567"
+                     *         },
+                     *         "form": null,
+                     *         "payUrl": "https://secure.winorapay.com/cartera/k3Jd8sQ2mX9vL0pZ",
+                     *         "paymentInReview": false,
+                     *         "paidAt": null,
+                     *         "voidedAt": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1651,13 +2118,28 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            400: components["responses"]["InvalidId"];
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Cartera no está activo. Códigos: `collections/module-not-active`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `collections/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     patchReceivablesId: {
@@ -1715,6 +2197,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "3d8f6a2b-1c4e-4b7a-9f0d-6e2c8a5b1f47",
+                     *         "externalRef": "FAC-1001",
+                     *         "concept": "Cuota de diciembre (corregida)",
+                     *         "amount": 120000,
+                     *         "chargesTotal": 0,
+                     *         "discountTotal": 0,
+                     *         "balance": 120000,
+                     *         "currency": "COP",
+                     *         "dueDate": "2026-12-31",
+                     *         "status": "open",
+                     *         "overdue": false,
+                     *         "mode": "test",
+                     *         "project": null,
+                     *         "debtor": {
+                     *           "id": "a2b4c6d8-e0f1-4a3b-8c5d-7e9f1a2b3c4d",
+                     *           "fullName": "Ana Pérez",
+                     *           "docType": "CC",
+                     *           "docNumber": "1020304050",
+                     *           "email": "ana@correo.com",
+                     *           "phone": "3001234567"
+                     *         },
+                     *         "form": null,
+                     *         "payUrl": "https://secure.winorapay.com/cartera/k3Jd8sQ2mX9vL0pZ",
+                     *         "paymentInReview": false,
+                     *         "paidAt": null,
+                     *         "voidedAt": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1722,13 +2238,45 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`, `collections/amount-below-paid`, `collections/option-not-below-amount`, `collections/option-below-min`, `collections/surcharge-over-cap`, `collections/early-after-due`, `collections/early-in-past`, `collections/project-not-found`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Cartera no está activo o está restringido por mora, o pediste algo (recargos, pronto pago, montos a escoger) que Winora no le ha habilitado a tu cuenta. Códigos: `collections/module-not-active`, `modules/restricted`, `collections/late-charges-not-enabled`, `collections/early-discount-not-enabled`, `collections/advanced-payments-not-enabled`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `collections/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`, `collections/not-editable`, `collections/payment-in-review`, `collections/changed-meanwhile`, `collections/external-ref-taken`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     postReceivablesIdPayments: {
@@ -1766,6 +2314,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "3d8f6a2b-1c4e-4b7a-9f0d-6e2c8a5b1f47",
+                     *         "externalRef": "FAC-1001",
+                     *         "concept": "Cuota de diciembre",
+                     *         "amount": 120000,
+                     *         "chargesTotal": 0,
+                     *         "discountTotal": 0,
+                     *         "balance": 0,
+                     *         "currency": "COP",
+                     *         "dueDate": "2026-12-31",
+                     *         "status": "paid",
+                     *         "overdue": false,
+                     *         "mode": "test",
+                     *         "project": null,
+                     *         "debtor": {
+                     *           "id": "a2b4c6d8-e0f1-4a3b-8c5d-7e9f1a2b3c4d",
+                     *           "fullName": "Ana Pérez",
+                     *           "docType": "CC",
+                     *           "docNumber": "1020304050",
+                     *           "email": "ana@correo.com",
+                     *           "phone": "3001234567"
+                     *         },
+                     *         "form": null,
+                     *         "payUrl": null,
+                     *         "paymentInReview": false,
+                     *         "paidAt": "2026-12-05T14:20:00.000Z",
+                     *         "voidedAt": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1773,13 +2355,45 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`, `collections/future-payment`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Cartera no está activo. Códigos: `collections/module-not-active`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `collections/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`, `collections/amount-exceeds-balance`, `collections/not-payable`, `collections/payment-in-review`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     postReceivablesIdVoid: {
@@ -1802,6 +2416,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "3d8f6a2b-1c4e-4b7a-9f0d-6e2c8a5b1f47",
+                     *         "externalRef": "FAC-1001",
+                     *         "concept": "Cuota de diciembre",
+                     *         "amount": 120000,
+                     *         "chargesTotal": 0,
+                     *         "discountTotal": 0,
+                     *         "balance": 120000,
+                     *         "currency": "COP",
+                     *         "dueDate": "2026-12-31",
+                     *         "status": "voided",
+                     *         "overdue": false,
+                     *         "mode": "test",
+                     *         "project": null,
+                     *         "debtor": {
+                     *           "id": "a2b4c6d8-e0f1-4a3b-8c5d-7e9f1a2b3c4d",
+                     *           "fullName": "Ana Pérez",
+                     *           "docType": "CC",
+                     *           "docNumber": "1020304050",
+                     *           "email": "ana@correo.com",
+                     *           "phone": "3001234567"
+                     *         },
+                     *         "form": null,
+                     *         "payUrl": null,
+                     *         "paymentInReview": false,
+                     *         "paidAt": null,
+                     *         "voidedAt": "2026-12-05T14:20:00.000Z",
+                     *         "createdAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1809,13 +2457,45 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `request/invalid-idempotency-key`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Cartera no está activo o está restringido por mora. Códigos: `collections/module-not-active`, `modules/restricted`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `collections/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/in-progress`, `request/indeterminate`, `collections/not-voidable`, `collections/payment-in-review`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     postReceivablesBatch: {
@@ -1888,6 +2568,58 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "created": 1,
+                     *         "failed": 1,
+                     *         "items": [
+                     *           {
+                     *             "index": 0,
+                     *             "ok": true,
+                     *             "receivable": {
+                     *               "id": "3d8f6a2b-1c4e-4b7a-9f0d-6e2c8a5b1f47",
+                     *               "externalRef": "FAC-1001",
+                     *               "concept": "Cuota de diciembre",
+                     *               "amount": 120000,
+                     *               "chargesTotal": 0,
+                     *               "discountTotal": 0,
+                     *               "balance": 120000,
+                     *               "currency": "COP",
+                     *               "dueDate": "2026-12-31",
+                     *               "status": "open",
+                     *               "overdue": false,
+                     *               "mode": "test",
+                     *               "project": null,
+                     *               "debtor": {
+                     *                 "id": "a2b4c6d8-e0f1-4a3b-8c5d-7e9f1a2b3c4d",
+                     *                 "fullName": "Ana Pérez",
+                     *                 "docType": "CC",
+                     *                 "docNumber": "1020304050",
+                     *                 "email": "ana@correo.com",
+                     *                 "phone": "3001234567"
+                     *               },
+                     *               "form": null,
+                     *               "payUrl": "https://secure.winorapay.com/cartera/k3Jd8sQ2mX9vL0pZ",
+                     *               "paymentInReview": false,
+                     *               "paidAt": null,
+                     *               "voidedAt": null,
+                     *               "createdAt": "2026-12-01T15:04:05.000Z"
+                     *             }
+                     *           },
+                     *           {
+                     *             "index": 1,
+                     *             "ok": false,
+                     *             "error": {
+                     *               "code": "collections/external-ref-taken",
+                     *               "message": "Ya hay una deuda con la referencia FAC-1002. Usa otra o anula la anterior."
+                     *             }
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1895,13 +2627,36 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Cartera no está activo o está restringido por mora. Códigos: `collections/module-not-active`, `modules/restricted`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     getSubscriptionPlans: {
@@ -1921,6 +2676,31 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": [
+                     *         {
+                     *           "id": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *           "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *           "name": "Plan mensual",
+                     *           "description": "Acceso completo, se cobra cada mes",
+                     *           "amountMinor": 49900,
+                     *           "currency": "COP",
+                     *           "interval": "month",
+                     *           "intervalCount": 1,
+                     *           "active": true,
+                     *           "allowedMethods": [
+                     *             "card"
+                     *           ],
+                     *           "imageUrl": null,
+                     *           "maxSubscribers": null,
+                     *           "createdAt": "2026-12-01T15:04:05.000Z",
+                     *           "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1928,13 +2708,9 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     postSubscriptionPlans: {
@@ -1984,6 +2760,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *         "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *         "name": "Plan mensual",
+                     *         "description": "Acceso completo, se cobra cada mes",
+                     *         "amountMinor": 49900,
+                     *         "currency": "COP",
+                     *         "interval": "month",
+                     *         "intervalCount": 1,
+                     *         "active": true,
+                     *         "allowedMethods": [
+                     *           "card"
+                     *         ],
+                     *         "imageUrl": null,
+                     *         "maxSubscribers": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -1991,13 +2790,36 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`, `plan/image-not-allowed`, `plan/image-not-found`, `plan/image-type-not-allowed`, `plan/image-too-large`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Suscripciones no está activo o está restringido por mora. Códigos: `subscriptions/module-not-active`, `modules/restricted`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     getSubscriptionPlansPlanId: {
@@ -2017,6 +2839,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *         "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *         "name": "Plan mensual",
+                     *         "description": "Acceso completo, se cobra cada mes",
+                     *         "amountMinor": 49900,
+                     *         "currency": "COP",
+                     *         "interval": "month",
+                     *         "intervalCount": 1,
+                     *         "active": true,
+                     *         "allowedMethods": [
+                     *           "card"
+                     *         ],
+                     *         "imageUrl": null,
+                     *         "maxSubscribers": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2024,13 +2869,19 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            400: components["responses"]["InvalidId"];
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe o no es de tu cuenta (los planes sirven en los dos modos). Códigos: `plan/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     getSubscriptions: {
@@ -2051,6 +2902,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": [
+                     *         {
+                     *           "id": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+                     *           "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *           "planId": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *           "status": "active",
+                     *           "customerEmail": "cliente@correo.com",
+                     *           "customerFirstName": "Ana",
+                     *           "customerLastName": "Pérez",
+                     *           "customerPhone": "3001234567",
+                     *           "customerDocType": "CC",
+                     *           "customerDocNumber": "1020304050",
+                     *           "paymentTokenId": null,
+                     *           "mode": "test",
+                     *           "currentPeriodStart": "2026-12-01T00:00:00.000Z",
+                     *           "currentPeriodEnd": "2027-01-01T00:00:00.000Z",
+                     *           "nextBillingDate": "2027-01-01T00:00:00.000Z",
+                     *           "cancelAtPeriodEnd": false,
+                     *           "canceledAt": null,
+                     *           "failedAttemptCount": 0,
+                     *           "pastDueSince": null,
+                     *           "createdAt": "2026-12-01T15:04:05.000Z",
+                     *           "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2058,13 +2939,18 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `subscription/invalid-status`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     postSubscriptions: {
@@ -2106,6 +2992,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+                     *         "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *         "planId": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *         "status": "active",
+                     *         "customerEmail": "cliente@correo.com",
+                     *         "customerFirstName": "Ana",
+                     *         "customerLastName": "Pérez",
+                     *         "customerPhone": "3001234567",
+                     *         "customerDocType": "CC",
+                     *         "customerDocNumber": "1020304050",
+                     *         "paymentTokenId": null,
+                     *         "mode": "test",
+                     *         "currentPeriodStart": "2026-12-01T00:00:00.000Z",
+                     *         "currentPeriodEnd": "2027-01-01T00:00:00.000Z",
+                     *         "nextBillingDate": "2027-01-01T00:00:00.000Z",
+                     *         "cancelAtPeriodEnd": false,
+                     *         "canceledAt": null,
+                     *         "failedAttemptCount": 0,
+                     *         "pastDueSince": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2113,13 +3027,54 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description El módulo de Suscripciones no está activo o está restringido por mora. Códigos: `subscriptions/module-not-active`, `modules/restricted`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `plan/not-found`, `token/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`, `plan/inactive`, `plan/full`, `token/customer-mismatch`, `token/mode-mismatch`, `token/reported-unauthorized`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Winora no deja crear esta suscripción: la frenó una regla de riesgo o el medio de pago está suspendido en tu comercio (mira error.code). No reintentes enseguida: repetirla de inmediato da el mismo error. Códigos: `payment-method/suspended`, `risk_blocked`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     getSubscriptionsSubId: {
@@ -2139,6 +3094,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+                     *         "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *         "planId": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *         "status": "active",
+                     *         "customerEmail": "cliente@correo.com",
+                     *         "customerFirstName": "Ana",
+                     *         "customerLastName": "Pérez",
+                     *         "customerPhone": "3001234567",
+                     *         "customerDocType": "CC",
+                     *         "customerDocNumber": "1020304050",
+                     *         "paymentTokenId": null,
+                     *         "mode": "test",
+                     *         "currentPeriodStart": "2026-12-01T00:00:00.000Z",
+                     *         "currentPeriodEnd": "2027-01-01T00:00:00.000Z",
+                     *         "nextBillingDate": "2027-01-01T00:00:00.000Z",
+                     *         "cancelAtPeriodEnd": false,
+                     *         "canceledAt": null,
+                     *         "failedAttemptCount": 0,
+                     *         "pastDueSince": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2146,13 +3129,19 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            400: components["responses"]["InvalidId"];
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `subscription/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     postSubscriptionsSubIdCancel: {
@@ -2185,6 +3174,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+                     *         "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *         "planId": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *         "status": "active",
+                     *         "customerEmail": "cliente@correo.com",
+                     *         "customerFirstName": "Ana",
+                     *         "customerLastName": "Pérez",
+                     *         "customerPhone": "3001234567",
+                     *         "customerDocType": "CC",
+                     *         "customerDocNumber": "1020304050",
+                     *         "paymentTokenId": null,
+                     *         "mode": "test",
+                     *         "currentPeriodStart": "2026-12-01T00:00:00.000Z",
+                     *         "currentPeriodEnd": "2027-01-01T00:00:00.000Z",
+                     *         "nextBillingDate": "2027-01-01T00:00:00.000Z",
+                     *         "cancelAtPeriodEnd": true,
+                     *         "canceledAt": null,
+                     *         "failedAttemptCount": 0,
+                     *         "pastDueSince": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2192,13 +3209,36 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `subscription/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`, `subscription/state-changed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     postSubscriptionsSubIdChangePlan: {
@@ -2230,6 +3270,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+                     *         "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *         "planId": "2c4e6a8b-0d1f-4e3a-9b5c-7d9f1b3d5e7a",
+                     *         "status": "active",
+                     *         "customerEmail": "cliente@correo.com",
+                     *         "customerFirstName": "Ana",
+                     *         "customerLastName": "Pérez",
+                     *         "customerPhone": "3001234567",
+                     *         "customerDocType": "CC",
+                     *         "customerDocNumber": "1020304050",
+                     *         "paymentTokenId": null,
+                     *         "mode": "test",
+                     *         "currentPeriodStart": "2026-12-01T00:00:00.000Z",
+                     *         "currentPeriodEnd": "2027-01-01T00:00:00.000Z",
+                     *         "nextBillingDate": "2027-01-01T00:00:00.000Z",
+                     *         "cancelAtPeriodEnd": false,
+                     *         "canceledAt": null,
+                     *         "failedAttemptCount": 0,
+                     *         "pastDueSince": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2237,13 +3305,45 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `validation/invalid-input`, `request/invalid-idempotency-key`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `subscription/not-found`, `plan/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key ya se usó con otros datos, sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/idempotency-mismatch`, `request/in-progress`, `request/indeterminate`, `subscription/canceled`, `plan/inactive`, `plan/full`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Una regla de riesgo de Winora no deja cambiar a ese plan. No reintentes enseguida: el motivo no se devuelve y repetirlo de inmediato da el mismo error. Códigos: `risk_blocked`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     getSubscriptionsSubIdInvoices: {
@@ -2263,6 +3363,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": [
+                     *         {
+                     *           "id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+                     *           "subscriptionId": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+                     *           "periodStart": "2026-12-01T00:00:00.000Z",
+                     *           "periodEnd": "2027-01-01T00:00:00.000Z",
+                     *           "amountMinor": 49900,
+                     *           "currency": "COP",
+                     *           "status": "paid",
+                     *           "transactionId": "9b4a2c1e-6d3f-4a8b-b2c5-1e7f9a0d3c41",
+                     *           "attemptCount": 1,
+                     *           "nextAttemptAt": null,
+                     *           "lastError": null,
+                     *           "createdAt": "2026-12-01T15:04:05.000Z",
+                     *           "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2270,13 +3392,19 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXRead"];
+            400: components["responses"]["InvalidId"];
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `subscription/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorRead"];
         };
     };
     postSubscriptionsSubIdPause: {
@@ -2299,6 +3427,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+                     *         "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *         "planId": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *         "status": "paused",
+                     *         "customerEmail": "cliente@correo.com",
+                     *         "customerFirstName": "Ana",
+                     *         "customerLastName": "Pérez",
+                     *         "customerPhone": "3001234567",
+                     *         "customerDocType": "CC",
+                     *         "customerDocNumber": "1020304050",
+                     *         "paymentTokenId": null,
+                     *         "mode": "test",
+                     *         "currentPeriodStart": "2026-12-01T00:00:00.000Z",
+                     *         "currentPeriodEnd": "2027-01-01T00:00:00.000Z",
+                     *         "nextBillingDate": "2027-01-01T00:00:00.000Z",
+                     *         "cancelAtPeriodEnd": false,
+                     *         "canceledAt": null,
+                     *         "failedAttemptCount": 0,
+                     *         "pastDueSince": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2306,13 +3462,36 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `request/invalid-idempotency-key`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `subscription/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/in-progress`, `request/indeterminate`, `subscription/already-canceled`, `subscription/past-due`, `subscription/state-changed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     postSubscriptionsSubIdResume: {
@@ -2335,6 +3514,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "ok": true,
+                     *       "data": {
+                     *         "id": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+                     *         "orgId": "5f0c2b8e-3a41-4c7d-9e12-7b6a1d4e8f20",
+                     *         "planId": "7e3c1a5f-9b2d-4f6e-a8c0-4d1b6e9a2c58",
+                     *         "status": "active",
+                     *         "customerEmail": "cliente@correo.com",
+                     *         "customerFirstName": "Ana",
+                     *         "customerLastName": "Pérez",
+                     *         "customerPhone": "3001234567",
+                     *         "customerDocType": "CC",
+                     *         "customerDocNumber": "1020304050",
+                     *         "paymentTokenId": null,
+                     *         "mode": "test",
+                     *         "currentPeriodStart": "2026-12-01T00:00:00.000Z",
+                     *         "currentPeriodEnd": "2027-01-01T00:00:00.000Z",
+                     *         "nextBillingDate": "2027-01-01T00:00:00.000Z",
+                     *         "cancelAtPeriodEnd": false,
+                     *         "canceledAt": null,
+                     *         "failedAttemptCount": 0,
+                     *         "pastDueSince": null,
+                     *         "createdAt": "2026-12-01T15:04:05.000Z",
+                     *         "updatedAt": "2026-12-01T15:04:05.000Z"
+                     *       }
+                     *     }
+                     */
                     "application/json": {
                         /** @constant */
                         ok: true;
@@ -2342,13 +3549,36 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["E400"];
-            401: components["responses"]["E401"];
-            403: components["responses"]["E403"];
-            404: components["responses"]["E404"];
-            409: components["responses"]["E409Idempotent"];
-            429: components["responses"]["E429"];
-            "5XX": components["responses"]["E5XXIdempotent"];
+            /** @description Petición inválida: hay un dato que corregir antes de repetirla. Códigos: `request/invalid-idempotency-key`, `http/400`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No existe, no es de tu cuenta o es del otro modo (pruebas o producción). Códigos: `subscription/not-found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Choca con el estado actual del recurso, o la Idempotency-Key sigue en curso o terminó en falla (request/indeterminate). Códigos: `request/in-progress`, `request/indeterminate`, `subscription/not-paused`, `subscription/card-update-in-progress`, `subscription/state-changed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            "5XX": components["responses"]["ServerErrorIdempotent"];
         };
     };
     webhookPaymentAbandoned: {

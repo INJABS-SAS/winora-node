@@ -4,9 +4,55 @@ Formato: cada versión publicada, con lo que cambia para quien integra.
 Mientras el SDK esté en 0.x, una versión menor puede traer cambios
 incompatibles, y se marcan como **Incompatible**.
 
-## Sin publicar
+## 0.3.0 — 2026-12-19
 
-Nada todavía.
+### Cobros
+
+- **Cambia comportamiento** del API: si repites `charges.create` con la misma
+  `Idempotency-Key` y ese cobro ya salió al banco (el comprador empezó a
+  pagar), el API responde 409 `payment/sent-to-bank` y no lo toca; el id del
+  cobro viene en el mensaje. Antes podía quedar en ERROR y llevarte a crear
+  otro: si el banco lo aprobaba tarde, había cobro doble. Con ese código
+  consulta `charges.retrieve(id)` o espera el webhook; no crees otro cobro. El
+  SDK no repite este 409 (`retryable: false`).
+- **Cambia comportamiento** del API: `Transaction.provider`, en las respuestas y
+  en los webhooks, vale siempre `"procesador"`. Es informativo: si comparabas
+  su valor, deja de hacerlo. Los reintentos de webhooks enviados antes del
+  cambio conservan el valor anterior.
+- Cada error documenta ahora qué hacer: corregir y reenviar, reintentar con la
+  misma llave, no cobrar de nuevo. Lo ves en la referencia de la API; en los
+  tipos, cada respuesta lista sus códigos.
+
+### Suscripciones
+
+- **Cambia comportamiento** del API: las suscripciones respetan el modo de la
+  llave. Con `wk_test_` solo ves y operas las de pruebas, y con `wk_live_`
+  solo las de producción. Una del otro modo responde 404
+  `subscription/not-found`. Los planes sirven en los dos modos.
+- Error nuevo: `subscriptions.create` y `subscriptions.changePlan` pueden
+  responder 422 `risk_blocked` si el precio del plan pasa de un tope de monto
+  (por pago o por día) que Winora fijó a tu comercio. Solo en producción, y en
+  `changePlan` solo al pasar a un plan más caro. La suscripción no se crea o
+  el plan no cambia. El motivo no se devuelve.
+
+### Tipos del contrato (`components`, `operations`)
+
+- **Incompatible** (solo tipos; el código del SDK no cambia): cada operación
+  lista ahora solo los estados de error que de verdad puede devolver, con sus
+  códigos y un ejemplo por código. Por eso:
+  - `components['responses']` ya no trae `E400`, `E401`, `E403`, `E404`,
+    `E409`, `E409Idempotent`, `E429`, `E5XXRead`, `E5XXIdempotent` ni
+    `E5XXNotIdempotent`. Las respuestas compartidas se llaman ahora
+    `Unauthorized`, `TooManyRequests`, `InvalidId`, `ServerErrorRead` y
+    `ServerErrorIdempotent`; las propias de cada operación van dentro de
+    `operations[op]['responses']`.
+  - `operations[op]['responses']` pierde los estados que la operación no da
+    (por ejemplo, `409` en las consultas GET) y gana `422` y `502` donde sí
+    salen (`charges.create`, entre otras).
+  - `components['schemas']['Error']['error']` suma `details` y `context`
+    opcionales.
+- Si en tu código nombras alguno de esos tipos, cámbialo por el nuevo o por
+  `operations[op]['responses'][estado]`.
 
 ## 0.2.0 — 2026-12-16
 
